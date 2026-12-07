@@ -2,7 +2,7 @@ from granule_metadata_extractor.src.metadata_extractor import MetadataExtractor
 from granule_metadata_extractor.src.patch_extractor import PatchExtractor
 from helpers import get_logger
 from zipfile import ZipFile
-from lazy_loader import get_lookup_creator_class
+from lazy_loader import get_extractor_class
 import pathlib
 import json
 import os
@@ -54,7 +54,7 @@ class ExtractLookupMetadata(MetadataExtractor):
                         return {}
 
     def lookup_fallback(self, collection_name):
-        creator_class = get_lookup_creator_class(collection_name)
+        creator_class = get_extractor_class(collection_name)
         patch_class = PatchExtractor
         patch_class.process = creator_class.process
         extractor = patch_class()
