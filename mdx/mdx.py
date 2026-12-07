@@ -4,6 +4,7 @@ import os
 import granule_metadata_extractor.processing as processing
 import granule_metadata_extractor.src as src
 import re
+from typing import Any
 
 class MDX():
     """MDX core functionality."""
@@ -11,7 +12,7 @@ class MDX():
     def __init__(self):
         pass
 
-    def generate_json_data(self, data, access_url, output_folder):
+    def generate_json_data(self, data: dict[str, Any], access_url, output_folder):
         """
         Generates umm-g json for CMR metadata
         :param data: python dict containing granule extracted metadata
@@ -25,9 +26,7 @@ class MDX():
             access_url = access_url.replace(os.path.basename(access_url),
                                             os.path.basename(granule_new_name))
         data['OnlineAccessURL'] = access_url
-        umm_json = src.GenerateUmmGJson(data,
-                                        age_off=self.config.get('collection', {}).get('meta', {}).
-                                        get('age-off', None))
+        umm_json = src.GenerateUmmGJson(data)
         umm_json.generate_umm_json_file(output_folder=output_folder)
         return data
 
@@ -65,10 +64,13 @@ class MDX():
 
         return_data_dict = {}
         for metadata_extractor_var in metadata_extractor_vars:
-            data = processing_switcher.get(metadata_extractor_var.get('module'),
-                                           self.default_switch)(ds_short_name, version, access_url,
-                                                                file_path, metadata_extractor_var,
-                                                                output_folder)
+            module_option = metadata_extractor_var.get('module')
+            if module_option not in processing_switcher:
+                raise KeyError(f"Unknown processing module {module_option!r}")
+            processing_module = processing_switcher.get(module_option)
+            data = processing_module(ds_short_name, version, access_url,
+                                            file_path, metadata_extractor_var,
+                                            output_folder)
             return_data_dict = data if data else return_data_dict
         return return_data_dict
 
@@ -276,7 +278,7 @@ class MDX():
             "aces1time": processing.ExtractAces1TimeMetadata,
             "globalir": processing.ExtractGlobalirMetadata
         }
-        regex = binary_vars.get('regex', '.*')
+        regex: str = binary_vars.get('regex', '.*')
         if re.match(regex, os.path.basename(binary_file)):
             metadata = switcher.get(ds_short_name, self.default_switch)(binary_file)
             data = metadata.get_metadata(ds_short_name=ds_short_name, version=version,
@@ -488,7 +490,7 @@ class MDX():
         :param format: data type of input file
         :return:
         """
-        regex = legacy_vars.get('regex', '.*')
+        regex: str = legacy_vars.get('regex', '.*')
 
         if re.match(regex, os.path.basename(legacy_file)):
             metadata = processing.ExtractLegacyMetadata(legacy_file)

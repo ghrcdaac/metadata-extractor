@@ -1,10 +1,8 @@
-import json
-import re
-
 from mdx import MDX
 from run_cumulus_task import run_cumulus_task
 from cumulus_process import Process, s3
-from re import match
+import json
+import re
 import os
 import boto3
 from helpers import get_logger
@@ -15,40 +13,13 @@ logger = get_logger()
 
 class MDXCumulus(Process):
     """
-    Class to extract spatial and temporal metadata
+    Interface to Cumulus and S3.
     """
     def __init__(self, input, config, path='/tmp/mdx'):
         super().__init__(input, config=config, path=path)
+        self.mdx = MDX()
         shutil.rmtree(path, ignore_errors=True)
         os.makedirs(path)
-
-    def upload_file(self, filename):
-        info = self.get_publish_info(filename)
-        if info is None:
-            return filename
-        try:
-            uri = None
-            if info.get('s3', None) is not None:
-                uri = s3.upload(filename, info['s3'], extra={})
-            return uri
-        except Exception as e:
-            logger.error("Error uploading file %s: %s" % (
-                os.path.basename(os.path.basename(filename)), str(e)))
-
-    def get_bucket(self, filename, files, buckets):
-        """
-        Extract the bucket from the files
-        :param filename: Granule file name
-        :param files: list of collection files
-        :param buckets: Object holding buckets info
-        :return: Bucket object
-        """
-        bucket_type = "public"
-        for file in files:
-            if match(file.get('regex', '*.'), filename):
-                bucket_type = file['bucket']
-                break
-        return buckets[bucket_type]
 
     def exclude_fetch(self):
         """
@@ -60,7 +31,7 @@ class MDXCumulus(Process):
                 "kakqimpacts", "kccximpacts", "kbgmimpacts", "kboximpacts", "kbufimpacts",
                 "gpmkarx2ifld", "gpmkdmx2ifld", "gpmkdvn2ifld", "gpmkmpx2ifld", "parprbimpacts"]
 
-    def mutate_input(self, output_folder, input_file):
+    def to_local_path(self, output_folder, input_file):
         """
         Point the input to local folder instead of S3
         :param input_file: The input file from S3
@@ -100,18 +71,10 @@ class MDXCumulus(Process):
                     raise e from None
         return upload_output_list
 
-    @property
-    def input_keys(self):
-        return {
-            'input_key': r'^(.*)\.?(nc|tsv|txt|gif|tar|zip|png|kml|dat|gz|pdf|docx|kmz|xlsx|eos|csv'
-                         r'|hdf5|hdf|nc4|ict|xls|.*rest|h5|xlsx|1Hz|impacts_archive|\d{5}|ar2v|mat'
-                         r'|he5|raw|bz2|grb2f\d{4}|_\d{2}-00-00|cdf|piv|pv2|log|grb|grb2|out)$',
-            'lookup_key': r'^(.*).*$'
-        }
-
     @staticmethod
     def get_output_files(output_file_path, excluded):
         """
+        Get list of local output files.
         """
         output_files = [] if excluded else [output_file_path]
         if os.path.isfile(f"{output_file_path}.cmr.json"):
@@ -146,7 +109,7 @@ class MDXCumulus(Process):
             for file in granule.get('files'):
                 filename = file.get('fileName')
                 file_path = file.get('key')
-                data = self.extract_metadata(file_path=file_path, config=self.config, output_folder=self.path)
+                data = self.mdx.extract_metadata(file_path=file_path, config=self.config, output_folder=self.path)
                 if not data:
                     continue
                 mdata_filename = f'{data.get("UpdatedGranuleUR", filename)}.cmr.json'
@@ -206,14 +169,14 @@ class MDXCumulus(Process):
         excluded = collection_name in self.exclude_fetch() or has_lookup
         if excluded:
             self.output.append(self.input[0])
-            output = {key: self.mutate_input(self.path, self.input[0])}
+            output = {key: self.to_local_path(self.path, self.input[0])}
         else:
             output = self.fetch_all()
         # Assert we have inputs to process
         assert output[key], "fetched files list should not be empty"
         files_sizes = {}
         for output_file_path in output.get(key):
-            data = self.extract_metadata(file_path=output_file_path, config=self.config, output_folder=self.path)
+            data = self.mdx.extract_metadata(file_path=output_file_path, config=self.config, output_folder=self.path)
             generated_files = self.get_output_files(output_file_path, excluded)
             if data.get('UpdatedGranuleUR', False):
                 updated_output_path = self.get_output_files(os.path.join(self.path, data['UpdatedGranuleUR']), excluded)
@@ -263,18 +226,11 @@ class MDXCumulus(Process):
                 "system_bucket": s3.uri_parser(system_bucket_path)['bucket']}
 
     def delete_file(self, filename):
+        """Delete a local file"""
         path = f'{self.path.rstrip("/")}/{filename}'
         if os.path.exists(path):
             os.remove(path)
             logger.info(f'Deleted: {path}')
-
-    def default_switch(self, *args):
-        """
-        This is a default switch to pass
-        *args is an arbitrary argument
-        :return:
-        """
-        pass
 
 
 def task(event, context):
@@ -287,7 +243,7 @@ def task(event, context):
     """
     # event = json.loads(event)
     logger.info(event)
-    mdx_instance = MDX(input=event['input'], config=event['config'])
+    mdx_instance = MDXCumulus(input=event['input'], config=event['config'])
     return mdx_instance.process()
 
 
@@ -303,9 +259,9 @@ def handler(event, context=None):
 
 def main(event, context):
     # print(f'MDX main event: {event}')
-    return MDX(input=event.get('input'), config=event.get('config')).process()
+    return MDXCumulus(input=event.get('input'), config=event.get('config')).process()
 
 
 if __name__ == '__main__':
     print('calling Cumulus CLI')
-    MDX.cli()
+    MDXCumulus.cli()
