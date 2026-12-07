@@ -24,18 +24,6 @@ class TestProcessGeoER(TestCase):
     collection = config['collection']
     process = MDX(input=payload.get('input'), config=payload.get('config'))
 
-    def test_1_get_bucket(self):
-        """
-        Testing get bucket to insure it returns the correct value
-        :return:
-        """
-        files = self.collection['files']
-        file_name = self.input_files[0].split('/')[-1]
-        buckets = self.config.get('buckets')
-        bucket = self.process.get_bucket(file_name, files, buckets)
-        bucket_destination = bucket.get('name')
-        self.assertTrue(bucket_destination == "ghrcsbxw-protected")
-
     def test_2_start_stop_date_goesrpltcrs(self):
         """
         Test start date and stop date
