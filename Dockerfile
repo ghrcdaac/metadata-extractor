@@ -25,4 +25,4 @@ RUN if [ "$stage" != "prod" ] ; then  \
 
 RUN rm -rf test
 
-CMD [ "main.handler" ]
+CMD [ "mdx-cumulus.handler" ]
