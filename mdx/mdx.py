@@ -6,13 +6,14 @@ import granule_metadata_extractor.src as src
 import re
 from typing import Any
 
-class MDX():
+class MDX:
     """MDX core functionality."""
 
     def __init__(self):
         pass
 
-    def generate_json_data(self, data: dict[str, Any], access_url, output_folder):
+    @staticmethod
+    def generate_json_data(data: dict[str, Any], access_url, output_folder):
         """
         Generates umm-g json for CMR metadata
         :param data: python dict containing granule extracted metadata
@@ -21,7 +22,7 @@ class MDX():
         :return: input dict
         """
 
-        granule_new_name = data.get('UpdatedGranuleUR', None)
+        granule_new_name: str = data.get('UpdatedGranuleUR', "")
         if granule_new_name:
             access_url = access_url.replace(os.path.basename(access_url),
                                             os.path.basename(granule_new_name))
@@ -67,7 +68,7 @@ class MDX():
             module_option = metadata_extractor_var.get('module')
             if module_option not in processing_switcher:
                 raise KeyError(f"Unknown processing module {module_option!r}")
-            processing_module = processing_switcher.get(module_option)
+            processing_module = processing_switcher[module_option]
             data = processing_module(ds_short_name, version, access_url,
                                             file_path, metadata_extractor_var,
                                             output_folder)
@@ -87,8 +88,7 @@ class MDX():
         :param format: data type of input file
         :return:
         """
-        regex = netcdf_vars.get('regex')
-        switcher = {
+        switcher: dict[str, type] = {
             "goesrpltcrs": processing.ExtractGeosrpltcrsMetadata,
             "gpmwrflpvex": processing.ExtractLpvexwrfMetadata,
             "gpmseafluxicepop": processing.ExtractGpmseafluxicepopMetadata,
@@ -221,20 +221,23 @@ class MDX():
         lon_variable_key = netcdf_vars.get('lon_var_key')
         lat_variable_key = netcdf_vars.get('lat_var_key')
         time_units = netcdf_vars.get('time_units', 'units')
+        regex: str = netcdf_vars.get('regex', '.*')
+        pattern: str = os.path.basename(netcdf_file)
 
-        if re.match(regex, os.path.basename(netcdf_file)):
-            metadata = switcher.get(ds_short_name, src.ExtractNetCDFMetadata)(netcdf_file)
+        if re.match(regex, pattern):
+            processing_module = switcher.get(ds_short_name, src.ExtractNetCDFMetadata)
+            metadata = processing_module(netcdf_file)
             format = 'netCDF-3' if '.nc4' not in netcdf_file else format
             data = metadata.get_metadata(ds_short_name=ds_short_name,
                                          time_variable_key=time_variable_key,
                                          lon_variable_key=lon_variable_key,
                                          lat_variable_key=lat_variable_key,
                                          time_units=time_units, format=format, version=version)
-            return MDX.generate_json_data(self, data=data, access_url=access_url,
+            return self.generate_json_data(data=data, access_url=access_url,
                                           output_folder=output_folder)
         return {}
 
-    def extract_csv_metadata(self, ds_short_name, version, access_url, csv_file, csv_vars={},
+    def extract_csv_metadata(self, ds_short_name, version, access_url, csv_file, csv_vars=None,
                              output_folder='/tmp', format='CSV'):
         """
         Function to extract metadata from netCDF files
@@ -248,29 +251,31 @@ class MDX():
         :return:
         """
 
-        metadata = src.ExtractCSVMetadata(csv_file)
+        if csv_vars is None:
+            csv_vars = {}
 
         time_position = csv_vars.get('time_row_position', 0)
         lon_postion = csv_vars.get('lon_row_position', 15)
         lat_postion = csv_vars.get('lat_row_position', 16)
         time_units = csv_vars.get('time_units', 'hours')
-        regex = csv_vars.get('regex', '.*')
+        regex: str = csv_vars.get('regex', '.*')
+        pattern: str = os.path.basename(csv_file)
 
-        if re.match(regex, os.path.basename(csv_file)):
+        if re.match(regex, pattern):
+            metadata = src.ExtractCSVMetadata(csv_file)
             data = metadata.get_metadata(ds_short_name=ds_short_name, time_position=time_position,
                                          time_units=time_units, lon_postion=lon_postion,
                                          lat_postion=lat_postion,
-                                         format=format, version='0.9')
-            return MDX.generate_json_data(self, data=data, access_url=access_url,
+                                         format=format, version=version)
+            return self.generate_json_data(data=data, access_url=access_url,
                                           output_folder=output_folder)
         return {}
 
     def extract_binary_metadata(self, ds_short_name, version, access_url, binary_file,
-                                binary_vars={},
+                                binary_vars=None,
                                 output_folder='/tmp', format='Binary'):
-        """
-
-        """
+        if binary_vars is None:
+            binary_vars = {}
         switcher = {
             "aces1cont": processing.ExtractAces1ContMetadata,
             "aces1efm": processing.ExtractAces1EfmMetadata,
@@ -279,15 +284,19 @@ class MDX():
             "globalir": processing.ExtractGlobalirMetadata
         }
         regex: str = binary_vars.get('regex', '.*')
-        if re.match(regex, os.path.basename(binary_file)):
-            metadata = switcher.get(ds_short_name, self.default_switch)(binary_file)
-            data = metadata.get_metadata(ds_short_name=ds_short_name, version=version,
+        pattern: str = os.path.basename(binary_file)
+        if re.match(regex, pattern):
+            if ds_short_name not in switcher:
+                raise KeyError(f"No binary processing module found for {ds_short_name!r}")
+            processing_module = switcher[ds_short_name]
+            extractor = processing_module(binary_file)
+            data = extractor.get_metadata(ds_short_name=ds_short_name, version=version,
                                          format=format)
-            return MDX.generate_json_data(self, data=data, access_url=access_url,
+            return self.generate_json_data(data=data, access_url=access_url,
                                           output_folder=output_folder)
         return {}
 
-    def extract_ascii_metadata(self, ds_short_name, version, access_url, ascii_file, ascii_vars={},
+    def extract_ascii_metadata(self, ds_short_name, version, access_url, ascii_file, ascii_vars=None,
                                output_folder='/tmp', format='ASCII'):
         """
         Function to extract metadata from ASCII files
@@ -300,7 +309,8 @@ class MDX():
         :param format: data type of input file
         :return:
         """
-
+        if ascii_vars is None:
+            ascii_vars = {}
         switcher = {
             "gpmodmlpvex": processing.ExtractGpmodmlpvexMetadata,
             "gpmjwlpvex": processing.ExtractGpmjwlpvexMetadata,
@@ -352,17 +362,21 @@ class MDX():
             "auslmaraw": processing.ExtractAuslmarawMetadata,
         }
 
-        regex = ascii_vars.get('regex', '.*')
+        regex: str = ascii_vars.get('regex', '.*')
+        pattern: str = os.path.basename(ascii_file)
 
-        if re.match(regex, os.path.basename(ascii_file)):
-            metadata = switcher.get(ds_short_name, self.default_switch)(ascii_file)
+        if re.match(regex, pattern):
+            if ds_short_name not in switcher:
+                raise KeyError(f"No ascii processing module found for {ds_short_name!r}")
+            processing_module = switcher[ds_short_name]
+            metadata = processing_module(ascii_file)
             data = metadata.get_metadata(ds_short_name=ds_short_name, format=format,
                                          version=version)
-            return MDX.generate_json_data(self, data=data, access_url=access_url,
+            return self.generate_json_data(data=data, access_url=access_url,
                                           output_folder=output_folder)
         return {}
 
-    def extract_kml_metadata(self, ds_short_name, version, access_url, kml_file, ascii_vars={},
+    def extract_kml_metadata(self, ds_short_name, version, access_url, kml_file, ascii_vars=None,
                              output_folder='/tmp', format='KML'):
         """
         Function to extract metadata from KML files
@@ -375,24 +389,29 @@ class MDX():
         :param format: data type of input file
         :return:
         """
-
+        if ascii_vars is None:
+            ascii_vars = {}
         switcher = {
             "gpmsatpaifld": processing.ExtractGpmsatpaifldMetadata,
             "gripstorm": processing.ExtractGripstormKMLMetadata
         }
 
-        regex = ascii_vars.get('regex', '.*')
+        regex: str = ascii_vars.get('regex', '.*')
+        pattern: str = os.path.basename(kml_file)
 
-        if re.match(regex, os.path.basename(kml_file)):
-            metadata = switcher.get(ds_short_name, self.default_switch)(kml_file)
+        if re.match(regex, pattern):
+            if ds_short_name not in switcher:
+                raise KeyError(f"No kml processing module found for {ds_short_name!r}")
+            processing_module = switcher[ds_short_name]
+            metadata = processing_module(kml_file)
             data = metadata.get_metadata(ds_short_name=ds_short_name, format=format,
                                          version=version)
-            return MDX.generate_json_data(self, data=data, access_url=access_url,
+            return self.generate_json_data(data=data, access_url=access_url,
                                           output_folder=output_folder)
         return {}
 
     def extract_browse_metadata(self, ds_short_name, version, access_url, browse_file,
-                                browse_vars={}, output_folder='/tmp', format='BROWSE'):
+                                browse_vars=None, output_folder='/tmp', format='BROWSE'):
         """
         Function to extract metadata from Browse files
         :param format:
@@ -405,7 +424,8 @@ class MDX():
         :param format: data type of input file
         :return:
         """
-
+        if browse_vars is None:
+            browse_vars = {}
         switcher = {
             "er2edop": processing.ExtractEr2edopMetadata,
             "dc8lase": processing.ExtractDc8laseMetadata,
@@ -438,17 +458,21 @@ class MDX():
             "misrepcpexaw": "Word"
         }
 
-        regex = browse_vars.get('regex', '.*')
-        if re.match(regex, os.path.basename(browse_file)):
-            metadata = switcher.get(ds_short_name, self.default_switch)(browse_file)
+        regex: str = browse_vars.get('regex', '.*')
+        pattern: str = os.path.basename(browse_file)
+        if re.match(regex, pattern):
+            if ds_short_name not in switcher:
+                raise KeyError(f"No browse processing module found for {ds_short_name!r}")
+            processing_module = switcher[ds_short_name]
+            metadata = processing_module(browse_file)
             data = metadata.get_metadata(ds_short_name=ds_short_name,
                                          format=format_template.get(ds_short_name, format),
                                          version=version)
-            return MDX.generate_json_data(self, data=data, access_url=access_url,
+            return self.generate_json_data(data=data, access_url=access_url,
                                           output_folder=output_folder)
         return {}
 
-    def extract_avi_metadata(self, ds_short_name, version, access_url, browse_file, browse_vars={},
+    def extract_avi_metadata(self, ds_short_name, version, access_url, browse_file, browse_vars=None,
                              output_folder='/tmp', format='AVI'):
         """
         Function to extract metadata from Browse files
@@ -462,23 +486,28 @@ class MDX():
         :param format: data type of input file
         :return:
         """
-
+        if browse_vars is None:
+            browse_vars = {}
         switcher = {
             "gpmpipicepop": processing.ExtractGpmpipicepopAVIMetadata
         }
 
-        regex = browse_vars.get('regex', '.*')
+        regex: str = browse_vars.get('regex', '.*')
+        pattern: str = os.path.basename(browse_file)
 
-        if re.match(regex, os.path.basename(browse_file)):
-            metadata = switcher.get(ds_short_name, self.default_switch)(browse_file)
+        if re.match(regex, pattern):
+            if ds_short_name not in switcher:
+                raise KeyError(f"No avi processing module found for {ds_short_name!r}")
+            processing_module = switcher[ds_short_name]
+            metadata = processing_module(browse_file)
             data = metadata.get_metadata(ds_short_name=ds_short_name, format=format,
                                          version=version)
-            return MDX.generate_json_data(self, data=data, access_url=access_url,
+            return self.generate_json_data(data=data, access_url=access_url,
                                           output_folder=output_folder)
         return {}
 
     def extract_legacy_metadata(self, ds_short_name, version, access_url, legacy_file,
-                                legacy_vars={}, output_folder='/tmp', format='ASCII'):
+                                legacy_vars=None, output_folder='/tmp', format='ASCII'):
         """
         Function to extract metadata from legacy dataset files
         :param ds_short_name: collection shortname
@@ -490,18 +519,21 @@ class MDX():
         :param format: data type of input file
         :return:
         """
+        if legacy_vars is None:
+            legacy_vars = {}
         regex: str = legacy_vars.get('regex', '.*')
+        pattern: str = os.path.basename(legacy_file)
 
-        if re.match(regex, os.path.basename(legacy_file)):
+        if re.match(regex, pattern):
             metadata = processing.ExtractLegacyMetadata(legacy_file)
             data = metadata.get_metadata(ds_short_name=ds_short_name, format=format,
                                          version=version)
-            return MDX.generate_json_data(self, data=data, access_url=access_url,
+            return self.generate_json_data(data=data, access_url=access_url,
                                           output_folder=output_folder)
         return {}
 
     def extract_lookup_metadata(self, ds_short_name, version, access_url, source_file,
-                                source_vars={}, output_folder='/tmp', format='Not Provided'):
+                                source_vars=None, output_folder='/tmp', format='Not Provided'):
         """
         Function to extract metadata from source dataset files
         :param ds_short_name: collection shortname
@@ -513,12 +545,15 @@ class MDX():
         :param format: data type of input file
         :return:
         """
-        regex = source_vars.get('regex', '.*')
+        if source_vars is None:
+            source_vars = {}
+        regex: str = source_vars.get('regex', '.*')
+        pattern: str = os.path.basename(source_file)
 
-        if re.match(regex, os.path.basename(source_file)):
+        if re.match(regex, pattern):
             metadata = processing.ExtractLookupMetadata(source_file)
             data = metadata.get_metadata(ds_short_name=ds_short_name, format=format,
                                          version=version)
-            return MDX.generate_json_data(self, data=data, access_url=access_url,
+            return self.generate_json_data(data=data, access_url=access_url,
                                           output_folder=output_folder)
         return {}
