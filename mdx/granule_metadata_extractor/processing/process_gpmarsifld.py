@@ -1,7 +1,8 @@
 from ..src.extract_csv_metadata import ExtractCSVMetadata
 from datetime import datetime, timedelta
 import numbers
-import xlrd
+from openpyxl import load_workbook
+from openpyxl.utils.datetime import from_excel
 
 class ExtractGpmarsifldMetadata(ExtractCSVMetadata):
     """
@@ -81,31 +82,38 @@ class ExtractGpmarsifldMetadata(ExtractCSVMetadata):
              self.west = self.loc[site][1] - 0.01
 
     def extract_excel_metadata(self):
-        """
-        Extracts metadata information of excel file
-        """
+        """Extract metadata information from an Excel file."""
+
         self.start_time = datetime(2100, 1, 1)
         self.end_time = datetime(1900, 1, 1)
         site = ''
 
-        #-- open excel file using xlrd
-        xl_workbook = xlrd.open_workbook(self.file_path)
-        xl_sheet = xl_workbook.sheet_by_index(0)
+        workbook = load_workbook(
+            self.file_path,
+            read_only=True,
+            data_only=True
+        )
 
-        #-- column 0 of the sheet contains time in fractional day
-        for row_idx in range(4, xl_sheet.nrows):
-            dtval = xl_sheet.cell_value(row_idx, 0)
-            csite = xl_sheet.cell_value(row_idx, 2)
-            if isinstance(dtval, numbers.Number):
-                t_dt = xlrd.xldate_as_tuple(dtval, xl_workbook.datemode)
-                dt = datetime(t_dt[0], t_dt[1],t_dt[2],t_dt[3],t_dt[4],t_dt[5])
-                self.start_time = min(dt, self.start_time)
-                self.end_time = max(dt, self.end_time)
-            if len(site) == 0 and len(csite) > 0:
-                site = csite
+        try:
+            sheet = workbook.worksheets[0]
 
-        xl_workbook.release_resources()
-        del xl_workbook
+            for dtval, _, csite in sheet.iter_rows(
+                    min_row=5,
+                    max_col=3,
+                    values_only=True
+            ):
+                if isinstance(dtval, numbers.Number):
+                    dtval = from_excel(dtval, epoch=workbook.epoch)
+
+                if isinstance(dtval, datetime):
+                    self.start_time = min(dtval, self.start_time)
+                    self.end_time = max(dtval, self.end_time)
+
+                if not site and csite:
+                    site = csite
+
+        finally:
+            workbook.close()
 
         self.north = self.loc[site][0] + 0.01
         self.south = self.loc[site][0] - 0.01
