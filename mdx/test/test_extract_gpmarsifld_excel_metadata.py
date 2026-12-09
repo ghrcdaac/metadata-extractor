@@ -6,24 +6,29 @@ from granule_metadata_extractor.src.generate_umm_g_json import GenerateUmmGJson
 #prem metadata for sample file:
 #host=thor,env=ops,project=IFLOODS,ds=gpmarsifld,inv=inventory,file=ifloods_ars_SF14_Hourly.xlsx,path=xls/ifloods_ars_SF14_Hourly.xlsx,size=146472,start=2013-04-16T12:00:00Z,end=2013-06-04T12:00:00Z,browse=N,checksum=5fc535c751d61776b8526ee6d0e1049259e02fce,NLat=42.33831,SLat=42.318310000000004,WLon=-93.26486,ELon=-93.24485999999999,format=MS Excel
 
+GRANULE_NAME = "ifloods_ars_SF14_Hourly.xlsx"
+
 class TestProcessGpmarsifldExcel(TestCase):
-    """
-    Test processing.
-    This will test if metadata will be extracted correctly
-    """
-    granule_name = "ifloods_ars_SF14_Hourly.xlsx"
-    input_file = path.join(path.dirname(__file__), f"fixtures/{granule_name}")
-    time_var_key = 'time'
-    lon_var_key = 'lon'
-    lat_var_key = 'lat'
-    time_units = 'units'
-    date_format = '%Y-%m-%dT%H:%M:%SZ'
-    process_dataset = ExtractGpmarsifldMetadata(input_file)
-    md = process_dataset.get_metadata(ds_short_name= 'gpmarsifld')
-    expected_metadata = {'ShortName': 'gpmarsifld',
-                         'GranuleUR': granule_name,
-                         'VersionId': '1', 'DataFormat': 'MS Excel',
-                         }
+
+    granule_name = GRANULE_NAME
+    input_file = path.join(
+        path.dirname(__file__),
+        f"fixtures/{granule_name}"
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        cls.process_dataset = ExtractGpmarsifldMetadata(
+            cls.input_file
+        )
+        cls.md = cls.process_dataset.get_metadata(
+            ds_short_name='gpmarsifld'
+        )
+        cls.expected_metadata = {
+             'ShortName': 'gpmarsifld',
+             'GranuleUR': GRANULE_NAME,
+             'VersionId': '1', 'DataFormat': 'MS Excel',
+        }
 
     def test_1_get_start_date(self):
         """
