@@ -4,8 +4,7 @@ from unittest import TestCase
 from granule_metadata_extractor.processing.process_goesrpltcrs import ExtractGeosrpltcrsMetadata
 import sys
 
-sys.path.insert(0, path.join(path.dirname(__file__), '..'))
-from main import MDX
+from mdx_cumulus import MDXCumulus
 
 
 class TestProcessGeoER(TestCase):
@@ -22,7 +21,7 @@ class TestProcessGeoER(TestCase):
         payload = json.loads(f.read())
     config = payload['config']
     collection = config['collection']
-    process = MDX(input=payload.get('input'), config=payload.get('config'))
+    process = MDXCumulus(input=payload.get('input'), config=payload.get('config'))
 
     def test_2_start_stop_date_goesrpltcrs(self):
         """
