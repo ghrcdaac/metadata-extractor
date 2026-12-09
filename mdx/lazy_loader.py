@@ -27,7 +27,7 @@ def _load_registry():
             lookup_creators_map = json.load(f)
             lookup_creators_map = {short_name: ["lookup", filename] for short_name, filename
                                    in lookup_creators_map.items()}
-            _MAP_CACHE = _MAP_CACHE.update(lookup_creators_map)
+            _MAP_CACHE.update(lookup_creators_map)
     return _MAP_CACHE
 
 def lazy_load_module(filename, module_type='lookup'):
