@@ -1,8 +1,10 @@
 import os
 import argparse
 import json
+from tempfile import TemporaryDirectory
 from pathlib import Path
-from metadata_extractor import MDX
+from typing import Any
+import boto3
 
 # Suppress Py-ART notices
 os.environ['PYART_QUIET'] = '1'
@@ -24,6 +26,7 @@ def parse_path(path: str) -> dict:
         return {
             'path_type': 's3_path',
             'path': path,
+            's3_path': f"{prefix}/{filename}",
             'bucket': bucket,
             'prefix': prefix,
             'filename': filename,
@@ -58,7 +61,7 @@ def parse_collection(collection_path: str|Path) -> dict:\
         config['provider_path'] = collection['provider_path']
     return config
 
-def mdx_config(args) -> dict[str, str|Path]:
+def mdx_config(args) -> dict[str, Any]:
     config = {}
     if args.name:
         config['collection_name'] = args.name
@@ -71,6 +74,18 @@ def mdx_config(args) -> dict[str, str|Path]:
     if args.collection:
         collection_config = parse_collection(args.collection)
         config.update(collection_config)
+    else:
+        # Stub required fields
+        config['metadata_extractor_vars'] = []
+        # Assume lookup if no other module specific
+        if args.verbose:
+            print("Assuming 'lookup' module.")
+        if 'module' not in config:
+            config['module'] = 'lookup'
+        mdx_var = {
+            'module': config['module'],
+        }
+        config['metadata_extractor_vars'].append(mdx_var)
 
     return config
 
@@ -138,17 +153,25 @@ def main():
         metavar='PATH',
         help='Local path for output.'
     )
+    parser.add_argument(
+        '-v', '--verbose',
+        action='store_true',
+        help='Enable verbose output.'
+    )
 
     args = parser.parse_args()
     config = mdx_config(args)
     print(config)
     if 'output_path' not in config:
         config['output_path'] = Path('.')
+    if not config['output_path'].is_dir():
+        os.makedirs(config['output_path'])
 
     if args.command == 'extract_metadata':
         for path in args.paths:
             try:
                 granule = parse_path(path)
+                print(granule)
             except ValueError as exc:
                 parser.error(str(exc))
 
@@ -158,9 +181,31 @@ def main():
                 parent_dir = p.parts[-2]
                 print(f"No collection name specified. Guessing {parent_dir!r} from path.")
                 config['collection_name'] = parent_dir
+                config['collection_version'] = 1
+
+            lookup = False
+            if 'module' in config and config['module'] == 'lookup':
+                lookup = True
+            if 'metadata_extractor_vars' in config and \
+                all(mdxvar['module'] == 'lookup' for mdxvar in config['metadata_extractor_vars']):
+                lookup = True
+
+            # Eventually want to try to stream everything but process modules
+            # still expect granule to be downloaded locally
+            if granule['path_type'] == 's3_path':
+                tempdir = TemporaryDirectory()
+                s3 = boto3.client('s3')
+                granule_path = f"{tempdir.name}/{granule['filename']}"
+                s3.download_file(
+                    Bucket=granule['bucket'],
+                    Key=granule['s3_path'],
+                    Filename = granule_path
+                )
+            else:
+                granule_path = granule['path']
 
             print(granule)
-            MDX().extract_metadata(path, config, output)
+            MDX().extract_metadata(granule_path, config, config['output_path'])
 
 
 if __name__ == '__main__':
