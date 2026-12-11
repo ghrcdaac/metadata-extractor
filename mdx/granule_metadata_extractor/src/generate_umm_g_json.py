@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, UTC
 import json
 import re
 import os
+from pathlib import Path
 
 
 class GenerateUmmGJson:
@@ -125,5 +126,7 @@ class GenerateUmmGJson:
         :return:
         """
         xml_data, filename = self.generate_umm_json_data()
-        with open(f"{os.path.join(output_folder.rstrip('/'), filename)}.cmr.json", 'w+') as f:
+        if isinstance(output_folder, str):
+            output_folder = Path(output_folder)
+        with open(output_folder / f"{filename}.cmr.json", 'w+') as f:
             json.dump(xml_data, f, indent=4)
