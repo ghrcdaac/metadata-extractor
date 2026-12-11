@@ -1,4 +1,3 @@
-from metadata_extractor import MDX
 from run_cumulus_task import run_cumulus_task
 from cumulus_process import Process, s3
 import json
@@ -8,6 +7,8 @@ import boto3
 from helpers import get_logger
 import copy
 import shutil
+os.environ['PYART_QUIET'] = '1' # Suppress Py-Art notices
+from metadata_extractor import MDX
 
 logger = get_logger()
 
