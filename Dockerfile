@@ -1,5 +1,7 @@
 FROM public.ecr.aws/lambda/python:3.12
 
+RUN dnf upgrade --refresh -y
+
 RUN dnf install -y gcc && \
         dnf install -y git
 
