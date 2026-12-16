@@ -1,10 +1,23 @@
 """MDX core functionality."""
 
 import os
+import re
+import boto3
+from botocore.exceptions import ClientError
+from tempfile import TemporaryDirectory
+import tomlkit
+from collections.abc import Iterator
+from pprint import pprint
+from typing import Any
 import granule_metadata_extractor.processing as processing
 import granule_metadata_extractor.src as src
-import re
-from typing import Any
+from helpers import get_logger
+
+logger = get_logger()
+tempdir = TemporaryDirectory()
+
+with open('mdx.toml', 'r', encoding='utf-8') as fp:
+    mdx_defaults = tomlkit.load(fp).unwrap()
 
 class MDX:
     """MDX core functionality."""
@@ -13,25 +26,28 @@ class MDX:
         pass
 
     @staticmethod
-    def generate_json_data(data: dict[str, Any], access_url, output_folder):
+    def generate_json_data(data: dict[str, Any], access_url: str|None, output_folder: str, *,
+                           output_json: bool = True) -> dict[str, Any]:
         """
         Generates umm-g json for CMR metadata
         :param data: python dict containing granule extracted metadata
         :param access_url: url to get data
         :param output_folder: local folder to create json file at
+        :param output_json: output json file
         :return: input dict
         """
 
         granule_new_name: str = data.get('UpdatedGranuleUR', "")
-        if granule_new_name:
+        if granule_new_name and access_url:
             access_url = access_url.replace(os.path.basename(access_url),
                                             os.path.basename(granule_new_name))
         data['OnlineAccessURL'] = access_url
         umm_json = src.GenerateUmmGJson(data)
-        umm_json.generate_umm_json_file(output_folder=output_folder)
+        if output_json:
+            umm_json.generate_umm_json_file(output_folder=output_folder)
         return data
 
-    def extract_metadata(self, file_path, config, output_folder):
+    def extract_metadata(self, file_path: str, config: dict[str, Any], output_folder: str):
         """
         High-level extract metadata from file
         :param file_path: Path to file
@@ -46,6 +62,21 @@ class MDX:
             access_url = os.path.join(config['access_url_base'], file_path)
         else:
             access_url = None
+
+        if all(mdxvar['module'] == 'lookup' for mdxvar in metadata_extractor_vars):
+            lookup_only = True
+        else:
+            lookup_only = False
+
+        print(f"extract_metadata: {file_path}, lookup_only={lookup_only}, metadata_extractor_vars={metadata_extractor_vars}")
+        # We now have two possible input paths:
+        # from MDXCumulus, which should have already downloaded file
+        # or from MDX_CLI, which may be passing an S3 path
+        if file_path.startswith("s3:") and lookup_only is False:
+            print("Downloading.")
+            file_path = self.download_s3_file_to_temp(file_path)
+        print(f"extract_metadata: {file_path}")
+
         processing_switcher = {
             "netcdf": self.extract_netcdf_metadata,
             "csv": self.extract_csv_metadata,
@@ -61,27 +92,27 @@ class MDX:
 
         return_data_dict = {}
         for metadata_extractor_var in metadata_extractor_vars:
-            module_option = metadata_extractor_var.get('module')
+            module_option = metadata_extractor_var['module']
             if module_option not in processing_switcher:
                 raise KeyError(f"Unknown processing module {module_option!r}")
             processing_module = processing_switcher[module_option]
-            data = processing_module(ds_short_name, version, access_url,
-                                            file_path, metadata_extractor_var,
-                                            output_folder)
-            return_data_dict = data if data else return_data_dict
+            data = processing_module(ds_short_name, version, file_path, metadata_extractor_var)
+            print("data:")
+            pprint(data)
+            json_data = self.generate_json_data(data=data, access_url=access_url,
+                                    output_folder=output_folder)
+            return_data_dict = json_data if json_data else return_data_dict
         return return_data_dict
 
-    def extract_netcdf_metadata(self, ds_short_name, version, access_url, netcdf_file, netcdf_vars,
-                                output_folder='/tmp', format='netCDF-4'):
+    @staticmethod
+    def extract_netcdf_metadata(ds_short_name, version, netcdf_file, netcdf_vars, file_format='netCDF-4'):
         """
         Function to extract metadata from netCDF files
         :param ds_short_name: collection shortname
         :param version: version
-        :param access_url: The access URL to the granule
         :param netcdf_file: Path to netCDF file
         :param netcdf_vars: netCDF variables
-        :param output_folder: Location to output created echo10xml file
-        :param format: data type of input file
+        :param file_format: data type of input file
         :return:
         """
         switcher: dict[str, type] = {
@@ -223,27 +254,23 @@ class MDX:
         if re.match(regex, pattern):
             processing_module = switcher.get(ds_short_name, src.ExtractNetCDFMetadata)
             metadata = processing_module(netcdf_file)
-            format = 'netCDF-3' if '.nc4' not in netcdf_file else format
-            data = metadata.get_metadata(ds_short_name=ds_short_name,
+            file_format = 'netCDF-3' if '.nc4' not in netcdf_file else file_format
+            return metadata.get_metadata(ds_short_name=ds_short_name,
                                          time_variable_key=time_variable_key,
                                          lon_variable_key=lon_variable_key,
                                          lat_variable_key=lat_variable_key,
-                                         time_units=time_units, format=format, version=version)
-            return self.generate_json_data(data=data, access_url=access_url,
-                                          output_folder=output_folder)
+                                         time_units=time_units, format=file_format, version=version)
         return {}
 
-    def extract_csv_metadata(self, ds_short_name, version, access_url, csv_file, csv_vars=None,
-                             output_folder='/tmp', format='CSV'):
+    @staticmethod
+    def extract_csv_metadata(ds_short_name, version, csv_file, csv_vars=None, file_format='CSV'):
         """
         Function to extract metadata from netCDF files
         :param ds_short_name: collection shortname
         :param version: version
-        :param access_url: The access URL to the granule
         :param csv_file: Path to csv file
         :param csv_vars: Variables within csv file
-        :param output_folder: Location to output created echo10xml file
-        :param format: data type of input file
+        :param file_format: data type of input file
         :return:
         """
 
@@ -259,17 +286,24 @@ class MDX:
 
         if re.match(regex, pattern):
             metadata = src.ExtractCSVMetadata(csv_file)
-            data = metadata.get_metadata(ds_short_name=ds_short_name, time_position=time_position,
+            return metadata.get_metadata(ds_short_name=ds_short_name, time_position=time_position,
                                          time_units=time_units, lon_postion=lon_postion,
                                          lat_postion=lat_postion,
-                                         format=format, version=version)
-            return self.generate_json_data(data=data, access_url=access_url,
-                                          output_folder=output_folder)
+                                         format=file_format, version=version)
         return {}
 
-    def extract_binary_metadata(self, ds_short_name, version, access_url, binary_file,
-                                binary_vars=None,
-                                output_folder='/tmp', format='Binary'):
+    @staticmethod
+    def extract_binary_metadata(ds_short_name, version, binary_file,
+                                binary_vars=None, file_format='Binary'):
+        """
+        Function to extract metadata from binary files
+        :param ds_short_name: collection shortname
+        :param version: version
+        :param binary_file: Path to binary file
+        :param binary_vars: Binary variables
+        :param file_format: data type of input file
+        :return:
+        """
         if binary_vars is None:
             binary_vars = {}
         switcher = {
@@ -286,23 +320,19 @@ class MDX:
                 raise KeyError(f"No binary processing module found for {ds_short_name!r}")
             processing_module = switcher[ds_short_name]
             extractor = processing_module(binary_file)
-            data = extractor.get_metadata(ds_short_name=ds_short_name, version=version,
-                                         format=format)
-            return self.generate_json_data(data=data, access_url=access_url,
-                                          output_folder=output_folder)
+            return extractor.get_metadata(ds_short_name=ds_short_name, version=version,
+                                         format=file_format)
         return {}
 
-    def extract_ascii_metadata(self, ds_short_name, version, access_url, ascii_file, ascii_vars=None,
-                               output_folder='/tmp', format='ASCII'):
+    @staticmethod
+    def extract_ascii_metadata(ds_short_name, version, ascii_file, ascii_vars=None, file_format='ASCII'):
         """
         Function to extract metadata from ASCII files
         :param ds_short_name: collection shortname
         :param version: version
-        :param access_url: The access URL to the granule
         :param ascii_file: Path to ascii file
         :param ascii_vars: ASCII variables
-        :param output_folder: Location to output created echo10xml file
-        :param format: data type of input file
+        :param file_format: data type of input file
         :return:
         """
         if ascii_vars is None:
@@ -366,23 +396,19 @@ class MDX:
                 raise KeyError(f"No ascii processing module found for {ds_short_name!r}")
             processing_module = switcher[ds_short_name]
             metadata = processing_module(ascii_file)
-            data = metadata.get_metadata(ds_short_name=ds_short_name, format=format,
+            return metadata.get_metadata(ds_short_name=ds_short_name, format=file_format,
                                          version=version)
-            return self.generate_json_data(data=data, access_url=access_url,
-                                          output_folder=output_folder)
         return {}
 
-    def extract_kml_metadata(self, ds_short_name, version, access_url, kml_file, ascii_vars=None,
-                             output_folder='/tmp', format='KML'):
+    @staticmethod
+    def extract_kml_metadata(ds_short_name, version, kml_file, ascii_vars=None, file_format='KML'):
         """
         Function to extract metadata from KML files
         :param ds_short_name: collection shortname
         :param version: version
-        :param access_url: The access URL to the granule
         :param kml_file: Path to kml file
         :param ascii_vars: ascii variables
-        :param output_folder: Location to output created echo10xml file
-        :param format: data type of input file
+        :param file_format: data type of input file
         :return:
         """
         if ascii_vars is None:
@@ -400,24 +426,19 @@ class MDX:
                 raise KeyError(f"No kml processing module found for {ds_short_name!r}")
             processing_module = switcher[ds_short_name]
             metadata = processing_module(kml_file)
-            data = metadata.get_metadata(ds_short_name=ds_short_name, format=format,
+            return metadata.get_metadata(ds_short_name=ds_short_name, format=file_format,
                                          version=version)
-            return self.generate_json_data(data=data, access_url=access_url,
-                                          output_folder=output_folder)
         return {}
 
-    def extract_browse_metadata(self, ds_short_name, version, access_url, browse_file,
-                                browse_vars=None, output_folder='/tmp', format='BROWSE'):
+    @staticmethod
+    def extract_browse_metadata(ds_short_name, version, browse_file, browse_vars=None, file_format='BROWSE'):
         """
         Function to extract metadata from Browse files
-        :param format:
         :param ds_short_name: collection shortname
         :param version: version
-        :param access_url: The access URL to the granule
         :param browse_file: Path to Browse file
         :param browse_vars: Browse variables
-        :param output_folder: Location to output created echo10xml file
-        :param format: data type of input file
+        :param file_format: data type of input file
         :return:
         """
         if browse_vars is None:
@@ -461,25 +482,20 @@ class MDX:
                 raise KeyError(f"No browse processing module found for {ds_short_name!r}")
             processing_module = switcher[ds_short_name]
             metadata = processing_module(browse_file)
-            data = metadata.get_metadata(ds_short_name=ds_short_name,
-                                         format=format_template.get(ds_short_name, format),
+            return metadata.get_metadata(ds_short_name=ds_short_name,
+                                         format=format_template.get(ds_short_name, file_format),
                                          version=version)
-            return self.generate_json_data(data=data, access_url=access_url,
-                                          output_folder=output_folder)
         return {}
 
-    def extract_avi_metadata(self, ds_short_name, version, access_url, browse_file, browse_vars=None,
-                             output_folder='/tmp', format='AVI'):
+    @staticmethod
+    def extract_avi_metadata(ds_short_name, version, browse_file, browse_vars=None, file_format='AVI'):
         """
-        Function to extract metadata from Browse files
-        :param format:
+        Function to extract metadata from AVI files
         :param ds_short_name: collection shortname
         :param version: version
-        :param access_url: The access URL to the granule
-        :param browse_file: Path to Browse file
-        :param browse_vars: Browse variables
-        :param output_folder: Location to output created echo10xml file
-        :param format: data type of input file
+        :param browse_file: Path to AVI file
+        :param browse_vars: AVI variables
+        :param file_format: data type of input file
         :return:
         """
         if browse_vars is None:
@@ -496,23 +512,19 @@ class MDX:
                 raise KeyError(f"No avi processing module found for {ds_short_name!r}")
             processing_module = switcher[ds_short_name]
             metadata = processing_module(browse_file)
-            data = metadata.get_metadata(ds_short_name=ds_short_name, format=format,
+            return metadata.get_metadata(ds_short_name=ds_short_name, format=file_format,
                                          version=version)
-            return self.generate_json_data(data=data, access_url=access_url,
-                                          output_folder=output_folder)
         return {}
 
-    def extract_legacy_metadata(self, ds_short_name, version, access_url, legacy_file,
-                                legacy_vars=None, output_folder='/tmp', format='ASCII'):
+    @staticmethod
+    def extract_legacy_metadata(ds_short_name, version, legacy_file, legacy_vars=None, file_format='ASCII'):
         """
         Function to extract metadata from legacy dataset files
         :param ds_short_name: collection shortname
         :param version: version
-        :param access_url: The access URL to the granule
         :param legacy_file: Path to legacy file
         :param legacy_vars: legacy variables
-        :param output_folder: Location to output created echo10xml file
-        :param format: data type of input file
+        :param file_format: data type of input file
         :return:
         """
         if legacy_vars is None:
@@ -522,23 +534,19 @@ class MDX:
 
         if re.match(regex, pattern):
             metadata = processing.ExtractLegacyMetadata(legacy_file)
-            data = metadata.get_metadata(ds_short_name=ds_short_name, format=format,
+            return metadata.get_metadata(ds_short_name=ds_short_name, format=file_format,
                                          version=version)
-            return self.generate_json_data(data=data, access_url=access_url,
-                                          output_folder=output_folder)
         return {}
 
-    def extract_lookup_metadata(self, ds_short_name, version, access_url, source_file,
-                                source_vars=None, output_folder='/tmp', format='Not Provided'):
+    @staticmethod
+    def extract_lookup_metadata(ds_short_name, version, source_file, source_vars=None, file_format='Not Provided'):
         """
         Function to extract metadata from source dataset files
         :param ds_short_name: collection shortname
         :param version: version
-        :param access_url: The access URL to the granule
         :param source_file: Path to source file
         :param source_vars: source variables
-        :param output_folder: Location to output created echo10xml file
-        :param format: data type of input file
+        :param file_format: data type of input file
         :return:
         """
         if source_vars is None:
@@ -548,8 +556,139 @@ class MDX:
 
         if re.match(regex, pattern):
             metadata = processing.ExtractLookupMetadata(source_file)
-            data = metadata.get_metadata(ds_short_name=ds_short_name, format=format,
+            return metadata.get_metadata(ds_short_name=ds_short_name, format=file_format,
                                          version=version)
-            return self.generate_json_data(data=data, access_url=access_url,
-                                          output_folder=output_folder)
         return {}
+
+    @staticmethod
+    def walk_s3(*, bucket: str, prefix: str = ''):
+        """Yield S3 URIs for all objects beneath a given prefix."""
+
+        s3 = boto3.client('s3')
+        paginator = s3.get_paginator('list_objects_v2')
+
+        try:
+            for page in paginator.paginate(
+                    Bucket=bucket,
+                    Prefix=prefix
+            ):
+                for obj in page.get('Contents', []):
+                    key = obj['Key']
+
+                    # Ignore directory marker objects.
+                    if key.endswith('/'):
+                        continue
+
+                    yield f's3://{bucket}/{key}'
+        except s3.exceptions.NoSuchBucket:
+            logger.error(f"Bucket {bucket} does not exist")
+        except ClientError as e:
+            logger.error(f"S3 Client Error: {e}")
+
+    @staticmethod
+    def walk_local(path: str) -> Iterator[str]:
+        """Yield paths for all descendant files in a directory."""
+
+        for root, dirs, files in os.walk(path):
+            for filename in files:
+                yield os.path.join(root, filename)
+
+    @staticmethod
+    def parse_path(path: str) -> dict:
+        """Identify and parse a local filesystem path or S3 URI."""
+
+        if path.startswith('s3://'):
+            bucket, _, prefix = path[5:].partition('/')
+
+            if not bucket or not prefix:
+                raise ValueError(f"Invalid S3 path: {path!r}")
+
+            if '/' in prefix:
+                prefix, _, filename = prefix.rpartition('/')
+                prefix += '/'
+            else:
+                filename = prefix
+                prefix = ''
+
+            return {
+                'path_type': 's3_path',
+                'path': path,
+                's3_path': f"{prefix}{filename}",
+                'bucket': bucket,
+                'prefix': prefix,
+                'filename': filename,
+            }
+
+        return {
+            'path_type': 'local_path',
+            'path': path,
+            'bucket': None,
+            'prefix': None
+        }
+
+    @classmethod
+    def download_s3_file_to_temp(cls, path: str):
+        """Download a file from S3 to a temporary location."""
+        s3 = boto3.client('s3')
+        granule = cls.parse_path(path)
+        granule_path = f"{tempdir.name}/{granule['filename']}"
+        print(f"Granule path: {granule_path}")
+        try:
+            print(f"s3.download_file: Bucket={granule['bucket']}, Key={granule['s3_path']}")
+            s3.download_file(
+                Bucket=granule['bucket'],
+                Key=granule['s3_path'],
+                Filename=granule_path
+            )
+        except ClientError as e:
+            logger.error(f"S3 Client Error: {e}")
+            return path
+        return granule_path
+
+    def extract_dataset(self, dataset_path: dict[str, Any]|None, config: dict[str, Any],
+                        *, output_path='.'):
+        """Extract metadata from a whole dataset.
+        This command is accessible only the CLI."""
+        bucket: str|None = None
+        if 'collection_name' in config:
+            collection_name = config['collection_name']
+        else:
+            raise ValueError("No collection_name provided for extract_dataset.")
+
+        if dataset_path and dataset_path['path_type'] == 'local_path':
+            bucket = '__local'
+        if 'bucket' in config:
+            bucket = config['bucket']
+        elif dataset_path and 'bucket' in dataset_path:
+            bucket = dataset_path['bucket']
+        elif 's3' in mdx_defaults and 'bucket' in mdx_defaults['s3']:
+            bucket = mdx_defaults['s3']['bucket']
+        if not bucket:
+            raise ValueError(f"Could not determine bucket for dataset {collection_name!r}")
+
+        if dataset_path and 'prefix' in dataset_path and dataset_path['prefix']:
+            prefix = dataset_path['prefix']
+        else:
+            prefix = f"{collection_name}/"
+
+        if bucket == '__local' and dataset_path is not None:
+            if config['verbose']:
+                print(f"Local path: {dataset_path['path']}")
+            file_generator = self.walk_local(dataset_path['path'])
+        else:
+            if config['verbose']:
+                print(f"S3 path: bucket={bucket}, prefix={prefix}")
+            file_generator = self.walk_s3(bucket=bucket, prefix=prefix)
+
+        results = []
+
+        for file_path in file_generator:
+            # TODO: File inclusion/exclusion logic
+            print(file_path)
+            try:
+                md = self.extract_metadata(file_path, config, output_path)
+                results.append(md)
+            except ValueError as e:
+                logger.error(f"extract_dataset: Failed to extract metadata for {file_path!r}: {e}")
+
+        return results
