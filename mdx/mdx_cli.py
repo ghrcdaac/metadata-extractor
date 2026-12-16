@@ -1,22 +1,23 @@
 """Command-line interface for MDX."""
 import os
+import sys
 import argparse
 import json
 from pathlib import Path
 from typing import Any
 from pprint import pprint
 import tomlkit
-from helpers import get_logger
+import logging
 
 # Suppress Py-ART notices
 os.environ['PYART_QUIET'] = '1'
 
 from metadata_extractor import MDX
 
-logger = get_logger()
+logger = logging.getLogger('mdx')
 
 with open('mdx.toml', 'r', encoding='utf-8') as fp:
-    mdx_defaults = tomlkit.load(fp).unwrap()
+    mdx_defaults = tomlkit.load(fp)
 
 def parse_collection(collection_path: str|Path) -> dict:
     """Parse collection definition file for dataset config."""
@@ -30,23 +31,41 @@ def parse_collection(collection_path: str|Path) -> dict:
     if collection['process'] != 'metadataextractor':
         raise ValueError(f"Collection definition has unexpected value for 'proces': {collection['process']!r}")
     config = {
-        'collection_name': collection['collection_name'],
-        'collection_version': collection['collection_version'],
-        'files': collection['collection_files'],
+        'collection_name': collection['name'],
+        'collection_version': collection['version'],
+        'files': collection['files'],
         'collection': collection,
     }
     if 'meta' in collection:
         if 'metadata_extractor' in collection['meta']:
             config['metadata_extractor_vars'] = collection['meta']['metadata_extractor']
-        config['provider_path'] = collection['provider_path']
+        config['provider_path'] = collection['meta']['provider_path']
     return config
+
+def log_config(verbose: bool = False):
+    if verbose:
+        logging.basicConfig(
+            level=logging.INFO,
+            stream=sys.stdout,
+            format="%(levelname)s: %(message)s",
+        )
+    else:
+        logging.basicConfig(
+            level=logging.WARNING,
+            stream=sys.stdout,
+            format="%(levelname)s: %(message)s",
+        )
 
 def mdx_config(args) -> dict[str, Any]:
     """Setup config variable from CLI arguments."""
     config = {}
+    assume_default_bucket = mdx_defaults.get('cli', {}).get('assume_default_bucket', False)
+    default_bucket = mdx_defaults.get('s3', {}).get('bucket', None)
+
     print(args)
     if args.verbose:
         config['verbose'] = True
+        logger.setLevel(logging.INFO)
     else:
         config['verbose'] = False
     if args.name:
@@ -59,8 +78,7 @@ def mdx_config(args) -> dict[str, Any]:
         config['module'] = args.module
     if args.output:
         config['output_path'] = args.output
-    if 'cmr_output' in args:
-        config['cmr_output'] = args.cmr_output
+    config['cmr_output'] = args.cmr_output
     if args.collection:
         collection_config = parse_collection(args.collection)
         config.update(collection_config)
@@ -71,8 +89,8 @@ def mdx_config(args) -> dict[str, Any]:
         if args.verbose:
             print("Assuming 'lookup' module.")
         if 'bucket' not in config:
-            if 's3' in mdx_defaults and 'bucket' in mdx_defaults['s3']:
-                config['bucket'] = mdx_defaults['s3']['bucket']
+            if assume_default_bucket and default_bucket:
+                config['bucket'] = default_bucket
         if 'module' not in config:
             config['module'] = 'lookup'
         mdx_var = {
@@ -175,19 +193,27 @@ def parse_args(argv=None):
 
     return parser.parse_args(argv)
 
-def assume_collection_name_from_path(path: str, config: dict[str, Any]):
+def assume_collection_name_from_path(path: str, config: dict[str, Any], *, command: str) -> bool:
     """Assume collection name from path; i.e., in /path/to/collection/granule, collection is
     assumed to be the collection name."""
     p = Path(path)
-    parent_dir = p.parts[-2]
-    print(f"No collection name specified. Guessing {parent_dir!r} from path.")
+    if command == 'extract_dataset' or path.endswith('/'):
+        parent_dir = p.parts[-1]
+    else:
+        parent_dir = p.parts[-2]
+    # Some known directories we know aren't collections
+    if parent_dir in ['fixtures']:
+        return False
+    logger.info(f"No collection name specified. Guessing {parent_dir!r} from path.")
     config['collection_name'] = parent_dir
     config['collection_version'] = 1
+    return True
 
 def main():
     """MDX command-line interface."""
     args = parse_args()
     config = mdx_config(args)
+    log_config(args.verbose)
     print(config)
     if 'output_path' not in config:
         config['output_path'] = Path('.')
@@ -221,10 +247,13 @@ def main():
                 print(granule)
         except ValueError as exc:
             logger.error(f"Failed to parse path {path!r}: {exc}")
+            return
 
         if 'collection_name' not in config:
             # Attempt to guess collection name from path
-            assume_collection_name_from_path(path, config)
+            if not assume_collection_name_from_path(path, config, command=args.command):
+                logger.error("No collection name specified.")
+                return
 
         lookup = False
         if 'module' in config and config['module'] == 'lookup':
@@ -233,15 +262,19 @@ def main():
             all(mdxvar['module'] == 'lookup' for mdxvar in config['metadata_extractor_vars']):
             lookup = True
 
-        if args.command == 'extract_metadata':
-            md = MDX().extract_metadata(granule["path"], config, config['output_path'])
-            pprint(md)
-        elif args.command == 'extract_dataset':
-            md = MDX().extract_dataset(granule, config, output_path=config['output_path'])
-            pprint(md)
-        else:
-            logger.error("Invalid command.")
-
+        try:
+            if args.command == 'extract_metadata':
+                md = MDX().extract_metadata(granule["path"], config, config['output_path'])
+                print("Return data:")
+                pprint(md)
+            elif args.command == 'extract_dataset':
+                md = MDX().extract_dataset(granule, config, output_path=config['output_path'])
+                print("Return data:")
+                pprint(md)
+            else:
+                logger.error("Invalid command.")
+        except ValueError as e:
+            logger.error(f"Comment {args.command} failed: {e}")
 
 
 if __name__ == '__main__':
