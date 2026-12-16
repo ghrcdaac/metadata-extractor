@@ -31,9 +31,9 @@ class ExtractLookupMetadata(MetadataExtractor):
         if not os.path.exists(lookup_zip_path):
             # Attempt fallback
             metadata = self.lookup_fallback(collection_name)
-            if metadata:
-                return metadata
-            # Else fail as expected
+            if not metadata:
+                raise ValueError(f"Lookup archive {collection_name} not found and lookup fallback also failed.")
+            return metadata
 
         with ZipFile(lookup_zip_path) as lookup_zip:
             with lookup_zip.open("lookup.json") as collection_lookup:
@@ -54,7 +54,11 @@ class ExtractLookupMetadata(MetadataExtractor):
                         return {}
 
     def lookup_fallback(self, collection_name):
-        creator_class = get_extractor_class(collection_name)
+        try:
+            creator_class = get_extractor_class(collection_name, module_type='lookup')
+        except ValueError as e:
+            logger.error(e)
+            return {}
         patch_class = PatchExtractor
         patch_class.process = creator_class.process
         extractor = patch_class()
