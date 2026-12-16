@@ -1,3 +1,4 @@
+"""Command-line interface for MDX."""
 import os
 import argparse
 import json
@@ -17,7 +18,8 @@ logger = get_logger()
 with open('mdx.toml', 'r', encoding='utf-8') as fp:
     mdx_defaults = tomlkit.load(fp).unwrap()
 
-def parse_collection(collection_path: str|Path) -> dict:\
+def parse_collection(collection_path: str|Path) -> dict:
+    """Parse collection definition file for dataset config."""
     # Don't need to parse the whole thing probably
     if isinstance(collection_path, str):
         collection_path = Path(collection_path)
@@ -40,6 +42,7 @@ def parse_collection(collection_path: str|Path) -> dict:\
     return config
 
 def mdx_config(args) -> dict[str, Any]:
+    """Setup config variable from CLI arguments."""
     config = {}
     print(args)
     if args.verbose:
@@ -173,6 +176,8 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 def assume_collection_name_from_path(path: str, config: dict[str, Any]):
+    """Assume collection name from path; i.e., in /path/to/collection/granule, collection is
+    assumed to be the collection name."""
     p = Path(path)
     parent_dir = p.parts[-2]
     print(f"No collection name specified. Guessing {parent_dir!r} from path.")
