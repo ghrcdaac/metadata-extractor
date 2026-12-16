@@ -1,43 +1,21 @@
 import os
 import argparse
 import json
-from tempfile import TemporaryDirectory
 from pathlib import Path
 from typing import Any
-import boto3
+from pprint import pprint
+import tomlkit
+from helpers import get_logger
 
 # Suppress Py-ART notices
 os.environ['PYART_QUIET'] = '1'
 
 from metadata_extractor import MDX
 
+logger = get_logger()
 
-def parse_path(path: str) -> dict:
-    """Identify and parse a local filesystem path or S3 URI."""
-
-    if path.startswith('s3://'):
-        bucket, _, prefix = path[5:].partition('/')
-
-        if not bucket or not prefix:
-            raise ValueError(f"Invalid S3 path: {path!r}")
-
-        prefix, _, filename = prefix.rpartition('/')
-
-        return {
-            'path_type': 's3_path',
-            'path': path,
-            's3_path': f"{prefix}/{filename}",
-            'bucket': bucket,
-            'prefix': prefix,
-            'filename': filename,
-        }
-
-    return {
-        'path_type': 'local_path',
-        'path': path,
-        'bucket': None,
-        'prefix': None
-    }
+with open('mdx.toml', 'r', encoding='utf-8') as fp:
+    mdx_defaults = tomlkit.load(fp).unwrap()
 
 def parse_collection(collection_path: str|Path) -> dict:\
     # Don't need to parse the whole thing probably
@@ -63,14 +41,23 @@ def parse_collection(collection_path: str|Path) -> dict:\
 
 def mdx_config(args) -> dict[str, Any]:
     config = {}
+    print(args)
+    if args.verbose:
+        config['verbose'] = True
+    else:
+        config['verbose'] = False
     if args.name:
         config['collection_name'] = args.name
+    if args.version:
+        config['collection_version'] = args.version
     if args.bucket:
         config['bucket'] = args.bucket
     if args.module:
         config['module'] = args.module
     if args.output:
         config['output_path'] = args.output
+    if 'cmr_output' in args:
+        config['cmr_output'] = args.cmr_output
     if args.collection:
         collection_config = parse_collection(args.collection)
         config.update(collection_config)
@@ -80,6 +67,9 @@ def mdx_config(args) -> dict[str, Any]:
         # Assume lookup if no other module specific
         if args.verbose:
             print("Assuming 'lookup' module.")
+        if 'bucket' not in config:
+            if 's3' in mdx_defaults and 'bucket' in mdx_defaults['s3']:
+                config['bucket'] = mdx_defaults['s3']['bucket']
         if 'module' not in config:
             config['module'] = 'lookup'
         mdx_var = {
@@ -90,8 +80,8 @@ def mdx_config(args) -> dict[str, Any]:
     return config
 
 
-def main():
-    """Command-line interface for MDX."""
+def parse_args(argv=None):
+    """Parse MDX command-line arguments."""
 
     parser = argparse.ArgumentParser(
         description='GHRC Metadata Extractor (MDX)'
@@ -130,6 +120,13 @@ def main():
         help='Collection name for granule/dataset.'
     )
     parser.add_argument(
+        '-cv', '--version',
+        type=int,
+        metavar='VERSION',
+        default=1,
+        help='Collection version for granule/dataset.'
+    )
+    parser.add_argument(
         '-c', '--collection',
         type=str,
         metavar='PATH',
@@ -153,13 +150,38 @@ def main():
         metavar='PATH',
         help='Local path for output.'
     )
+    cmr_options = parser.add_mutually_exclusive_group()
+    cmr_options.add_argument(
+        '-oc', '--output_cmr',
+        dest='cmr_output',
+        action='store_true',
+        default=False,
+        help='Output CMR JSON files to OUTPUT.'
+    )
+    cmr_options.add_argument(
+        '-nc', '--no_cmr',
+        dest='cmr_output',
+        action='store_false',
+        help='No CMR JSON output.'
+    )
     parser.add_argument(
         '-v', '--verbose',
         action='store_true',
         help='Enable verbose output.'
     )
 
-    args = parser.parse_args()
+    return parser.parse_args(argv)
+
+def assume_collection_name_from_path(path: str, config: dict[str, Any]):
+    p = Path(path)
+    parent_dir = p.parts[-2]
+    print(f"No collection name specified. Guessing {parent_dir!r} from path.")
+    config['collection_name'] = parent_dir
+    config['collection_version'] = 1
+
+def main():
+    """MDX command-line interface."""
+    args = parse_args()
     config = mdx_config(args)
     print(config)
     if 'output_path' not in config:
@@ -167,45 +189,54 @@ def main():
     if not config['output_path'].is_dir():
         os.makedirs(config['output_path'])
 
-    if args.command == 'extract_metadata':
-        for path in args.paths:
-            try:
-                granule = parse_path(path)
+    if len(args.paths) == 0:
+        if 'collection_name' not in config:
+            logger.error("No collection name specified.")
+            return
+        if 'bucket' not in config:
+            logger.error("No bucket specified.")
+            return
+        if args.command == 'extract_metadata':
+            logger.error("Path to granule required for extract_metadata workflow.")
+            return
+        elif args.command == 'extract_dataset':
+            if config['verbose']:
+                print(f"No path specified. Looking for dataset in {config['collection_name']!r}.")
+            md = MDX().extract_dataset(None, config, output_path=config['output_path'])
+            pprint(md)
+        else:
+            logger.error("Invalid command.")
+            return
+
+    for path in args.paths:
+        granule = {}
+        try:
+            granule = MDX.parse_path(path)
+            if config['verbose']:
                 print(granule)
-            except ValueError as exc:
-                parser.error(str(exc))
+        except ValueError as exc:
+            logger.error(f"Failed to parse path {path!r}: {exc}")
 
-            if 'collection_name' not in config:
-                # Attempt to guess collection name from path
-                p = Path(path)
-                parent_dir = p.parts[-2]
-                print(f"No collection name specified. Guessing {parent_dir!r} from path.")
-                config['collection_name'] = parent_dir
-                config['collection_version'] = 1
+        if 'collection_name' not in config:
+            # Attempt to guess collection name from path
+            assume_collection_name_from_path(path, config)
 
-            lookup = False
-            if 'module' in config and config['module'] == 'lookup':
-                lookup = True
-            if 'metadata_extractor_vars' in config and \
-                all(mdxvar['module'] == 'lookup' for mdxvar in config['metadata_extractor_vars']):
-                lookup = True
+        lookup = False
+        if 'module' in config and config['module'] == 'lookup':
+            lookup = True
+        if 'metadata_extractor_vars' in config and \
+            all(mdxvar['module'] == 'lookup' for mdxvar in config['metadata_extractor_vars']):
+            lookup = True
 
-            # Eventually want to try to stream everything but process modules
-            # still expect granule to be downloaded locally
-            if granule['path_type'] == 's3_path':
-                tempdir = TemporaryDirectory()
-                s3 = boto3.client('s3')
-                granule_path = f"{tempdir.name}/{granule['filename']}"
-                s3.download_file(
-                    Bucket=granule['bucket'],
-                    Key=granule['s3_path'],
-                    Filename = granule_path
-                )
-            else:
-                granule_path = granule['path']
+        if args.command == 'extract_metadata':
+            md = MDX().extract_metadata(granule["path"], config, config['output_path'])
+            pprint(md)
+        elif args.command == 'extract_dataset':
+            md = MDX().extract_dataset(granule, config, output_path=config['output_path'])
+            pprint(md)
+        else:
+            logger.error("Invalid command.")
 
-            print(granule)
-            MDX().extract_metadata(granule_path, config, config['output_path'])
 
 
 if __name__ == '__main__':
