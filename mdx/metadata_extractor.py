@@ -7,17 +7,16 @@ from botocore.exceptions import ClientError
 from tempfile import TemporaryDirectory
 import tomlkit
 from collections.abc import Iterator
-from pprint import pprint
+import logging
 from typing import Any
 import granule_metadata_extractor.processing as processing
 import granule_metadata_extractor.src as src
-from helpers import get_logger
 
-logger = get_logger()
+logger = logging.getLogger('mdx')
 tempdir = TemporaryDirectory()
 
 with open('mdx.toml', 'r', encoding='utf-8') as fp:
-    mdx_defaults = tomlkit.load(fp).unwrap()
+    mdx_defaults = tomlkit.load(fp)
 
 class MDX:
     """MDX core functionality."""
@@ -26,26 +25,14 @@ class MDX:
         pass
 
     @staticmethod
-    def generate_json_data(data: dict[str, Any], access_url: str|None, output_folder: str, *,
-                           output_json: bool = True) -> dict[str, Any]:
+    def generate_json_data(data: dict[str, Any], output_folder: str) -> None:
         """
-        Generates umm-g json for CMR metadata
+        Generates UMM-G JSON for CMR metadata
         :param data: python dict containing granule extracted metadata
-        :param access_url: url to get data
-        :param output_folder: local folder to create json file at
-        :param output_json: output json file
-        :return: input dict
+        :param output_folder: local folder to create JSON file at
         """
-
-        granule_new_name: str = data.get('UpdatedGranuleUR', "")
-        if granule_new_name and access_url:
-            access_url = access_url.replace(os.path.basename(access_url),
-                                            os.path.basename(granule_new_name))
-        data['OnlineAccessURL'] = access_url
         umm_json = src.GenerateUmmGJson(data)
-        if output_json:
-            umm_json.generate_umm_json_file(output_folder=output_folder)
-        return data
+        umm_json.generate_umm_json_file(output_folder=output_folder)
 
     def extract_metadata(self, file_path: str, config: dict[str, Any], output_folder: str):
         """
@@ -68,14 +55,18 @@ class MDX:
         else:
             lookup_only = False
 
-        print(f"extract_metadata: {file_path}, lookup_only={lookup_only}, metadata_extractor_vars={metadata_extractor_vars}")
         # We now have two possible input paths:
         # from MDXCumulus, which should have already downloaded file
         # or from MDX_CLI, which may be passing an S3 path
         if file_path.startswith("s3:") and lookup_only is False:
-            print("Downloading.")
+            logger.info(f"Downloading granule {file_path}.")
             file_path = self.download_s3_file_to_temp(file_path)
-        print(f"extract_metadata: {file_path}")
+        logger.info(f"extract_metadata: {file_path}")
+
+        # Short-circuit on a bad local path
+        if not file_path.startswith("s3:") and not os.path.isfile(file_path):
+            logger.error(f"Path {file_path} does not exist.")
+            return
 
         processing_switcher = {
             "netcdf": self.extract_netcdf_metadata,
@@ -90,19 +81,26 @@ class MDX:
             "lookup_fallback": self.extract_lookup_metadata,
         }
 
-        return_data_dict = {}
         for metadata_extractor_var in metadata_extractor_vars:
             module_option = metadata_extractor_var['module']
             if module_option not in processing_switcher:
                 raise KeyError(f"Unknown processing module {module_option!r}")
             processing_module = processing_switcher[module_option]
             data = processing_module(ds_short_name, version, file_path, metadata_extractor_var)
-            print("data:")
-            pprint(data)
-            json_data = self.generate_json_data(data=data, access_url=access_url,
-                                    output_folder=output_folder)
-            return_data_dict = json_data if json_data else return_data_dict
-        return return_data_dict
+            granule_new_name: str = data.get('UpdatedGranuleUR', "")
+            if granule_new_name and access_url is not None:
+                access_url = access_url.replace(os.path.basename(access_url), os.path.basename(granule_new_name))
+            if access_url:
+                data['OnlineAccessURL'] = access_url
+            if not data:
+                # No data returned; try the next rule (if any)
+                continue
+            if 'cmr_output' not in config or config['cmr_output']:
+                # A legacy caller will default to CMR output
+                logger.info("Writing CMR JSON output.")
+                self.generate_json_data(data=data, output_folder=output_folder)
+            return data
+        return {}
 
     @staticmethod
     def extract_netcdf_metadata(ds_short_name, version, netcdf_file, netcdf_vars, file_format='netCDF-4'):
@@ -632,9 +630,8 @@ class MDX:
         s3 = boto3.client('s3')
         granule = cls.parse_path(path)
         granule_path = f"{tempdir.name}/{granule['filename']}"
-        print(f"Granule path: {granule_path}")
         try:
-            print(f"s3.download_file: Bucket={granule['bucket']}, Key={granule['s3_path']}")
+            logger.debug(f"s3.download_file: Bucket={granule['bucket']}, Key={granule['s3_path']}")
             s3.download_file(
                 Bucket=granule['bucket'],
                 Key=granule['s3_path'],
@@ -655,29 +652,32 @@ class MDX:
         else:
             raise ValueError("No collection_name provided for extract_dataset.")
 
+        assume_default_bucket = mdx_defaults.get('cli', {}).get('assume_default_bucket', False)
+        default_bucket = mdx_defaults.get('s3', {}).get('bucket', None)
+
         if dataset_path and dataset_path['path_type'] == 'local_path':
             bucket = '__local'
-        if 'bucket' in config:
+        elif 'bucket' in config:
             bucket = config['bucket']
         elif dataset_path and 'bucket' in dataset_path:
             bucket = dataset_path['bucket']
-        elif 's3' in mdx_defaults and 'bucket' in mdx_defaults['s3']:
-            bucket = mdx_defaults['s3']['bucket']
+        elif assume_default_bucket and default_bucket:
+            bucket = default_bucket
         if not bucket:
             raise ValueError(f"Could not determine bucket for dataset {collection_name!r}")
 
         if dataset_path and 'prefix' in dataset_path and dataset_path['prefix']:
             prefix = dataset_path['prefix']
+        elif 'provider_path' in config:
+            prefix = config['provider_path']
         else:
             prefix = f"{collection_name}/"
 
         if bucket == '__local' and dataset_path is not None:
-            if config['verbose']:
-                print(f"Local path: {dataset_path['path']}")
+            logger.info(f"Local path: {dataset_path['path']}")
             file_generator = self.walk_local(dataset_path['path'])
         else:
-            if config['verbose']:
-                print(f"S3 path: bucket={bucket}, prefix={prefix}")
+            logger.info(f"S3 path: bucket={bucket}, prefix={prefix}")
             file_generator = self.walk_s3(bucket=bucket, prefix=prefix)
 
         results = []
@@ -695,7 +695,6 @@ class MDX:
                         keep_file = True
                 if not keep_file:
                     continue
-            print(file_path)
             try:
                 md = self.extract_metadata(file_path, config, output_path)
                 results.append(md)
