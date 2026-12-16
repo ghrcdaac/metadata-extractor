@@ -1,13 +1,13 @@
 from granule_metadata_extractor.src.metadata_extractor import MetadataExtractor
 from granule_metadata_extractor.src.patch_extractor import PatchExtractor
-from helpers import get_logger
+import logging
 from zipfile import ZipFile
 from lazy_loader import get_extractor_class
 import pathlib
 import json
 import os
 
-logger = get_logger()
+logger = logging.getLogger('mdx')
 
 
 class ExtractLookupMetadata(MetadataExtractor):
@@ -32,7 +32,7 @@ class ExtractLookupMetadata(MetadataExtractor):
             # Attempt fallback
             metadata = self.lookup_fallback(collection_name)
             if not metadata:
-                raise ValueError(f"Lookup archive {collection_name} not found and lookup fallback also failed.")
+                raise ValueError(f"Lookup archive {collection_name!r} not found and lookup fallback also failed.")
             return metadata
 
         with ZipFile(lookup_zip_path) as lookup_zip:
