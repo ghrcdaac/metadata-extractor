@@ -1,0 +1,4 @@
+# Metadata Extractor (MDX)
+
+[s3]
+bucket = 'ghrcw-protected'
