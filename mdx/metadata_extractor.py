@@ -683,7 +683,18 @@ class MDX:
         results = []
 
         for file_path in file_generator:
-            # TODO: File inclusion/exclusion logic
+            # File inclusion/exclusion logic
+            if 'metadata_extractor_vars' in config:
+                keep_file = False
+                # Check against all regexes
+                for item in config['metadata_extractor_vars']:
+                    filename = os.path.basename(file_path)
+                    regex = item.get('regex', r'.*')
+                    if re.match(regex, filename):
+                        # If matches at least one regex, keep for processing
+                        keep_file = True
+                if not keep_file:
+                    continue
             print(file_path)
             try:
                 md = self.extract_metadata(file_path, config, output_path)
