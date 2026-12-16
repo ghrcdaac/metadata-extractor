@@ -61,7 +61,9 @@ def get_extractor_class(ds_short_name: str, module_type='lookup'):
         return _LOADED_CACHE[ds_short_name]
 
     registry = _load_registry()
-    module_type, filename = registry.get(ds_short_name, [None, None])
+    module_type_l, filename = registry.get(ds_short_name, [None, None])
+    if module_type_l and not module_type:
+        module_type = module_type_l
 
     if filename is None:
         # Module not found in registry
