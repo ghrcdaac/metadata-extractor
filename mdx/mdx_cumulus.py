@@ -248,7 +248,8 @@ class MDXCumulus(Process):
             ),
             'metadata_extractor_vars': collection.get(
                 'meta', {}
-            ).get('metadata_extractor', [])
+            ).get('metadata_extractor', []),
+            'cmr_output': True,
         }
 
 def task(event, context):
