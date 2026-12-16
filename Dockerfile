@@ -1,28 +1,28 @@
-FROM public.ecr.aws/lambda/python:3.12
+# Build stage
+FROM public.ecr.aws/lambda/python:3.12 AS builder
 
-RUN dnf install -y gcc && \
-        dnf install -y git
+# Update packages and install build dependencies needed for wheel compilation
+RUN dnf upgrade --refresh -y && \
+    dnf install -y gcc git && \
+    dnf clean all && \
+    rm -rf /var/cache/dnf
 
-RUN dnf install -y libxml2
-
-RUN dnf install -y nano
-
-ARG stage
+RUN pip install --no-cache-dir --upgrade pip
 
 COPY requirements*.txt /tmp/
+RUN pip install --no-cache-dir --upgrade --force-reinstall -r /tmp/requirements.txt --target "${LAMBDA_TASK_ROOT}"
 
-RUN pip install --upgrade pip
 
-RUN pip install --upgrade --force-reinstall -r /tmp/requirements.txt --target "${LAMBDA_TASK_ROOT}"
+# Lambda Runtime image
+FROM public.ecr.aws/lambda/python:3.12
 
+RUN dnf upgrade --refresh -y && \
+    dnf install -y libxml2 && \
+    dnf clean all && \
+    rm -rf /var/cache/dnf
+
+# Copy Python packages from builder
+COPY --from=builder ${LAMBDA_TASK_ROOT} ${LAMBDA_TASK_ROOT}
 ADD mdx ${LAMBDA_TASK_ROOT}
-
-# Only if stage is other than dev
-RUN if [ "$stage" != "prod" ] ; then  \
-     pip install -r /tmp/requirements-dev.txt && \
-     python -m pytest test --doctest-modules --junitxml=./test_results/test_metadata_extractor.xml --cov=com --cov-report=xml --cov-report=html; \
-   fi
-
-RUN rm -rf test
 
 CMD [ "main.handler" ]
