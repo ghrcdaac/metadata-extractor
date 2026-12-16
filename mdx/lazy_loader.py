@@ -79,7 +79,7 @@ def get_extractor_class(ds_short_name: str, module_type='lookup'):
         raise ValueError(f"Unknown module type: {module_type}")
 
     if module is None:
-        raise ValueError(f"Failed to load lookup module for {ds_short_name}")
+        raise ValueError(f"Failed to load lookup module for {ds_short_name!r}")
 
     extractor_class = None
     if module_type == "processing":
