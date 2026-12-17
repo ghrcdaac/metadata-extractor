@@ -1,5 +1,5 @@
 import pytest
-from mdx_cli import parse_path
+from metadata_extractor import MDX
 
 @pytest.mark.parametrize('path', [
     '/data/gpmarsifld/file.nc',
@@ -10,7 +10,7 @@ from mdx_cli import parse_path
     '/data/my files/file.nc',
 ])
 def test_parse_local_path(path):
-    result = parse_path(path)
+    result = MDX.parse_path(path)
 
     assert result['path_type'] == 'local_path'
     assert result['path'] == path
@@ -44,7 +44,7 @@ def test_parse_local_path(path):
     ),
 ])
 def test_parse_s3_path(path, bucket, prefix, filename):
-    result = parse_path(path)
+    result = MDX.parse_path(path)
 
     assert result['path_type'] == 's3_path'
     assert result['path'] == path
@@ -58,4 +58,4 @@ def test_parse_s3_path(path, bucket, prefix, filename):
 ])
 def test_parse_invalid_s3_path(path):
     with pytest.raises(ValueError):
-        parse_path(path)
+        MDX.parse_path(path)
