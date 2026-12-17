@@ -231,7 +231,7 @@ def main():
             logger.error("Path to granule required for extract_metadata workflow.")
             return
         elif args.command == 'extract_dataset':
-            if config['verbose']:
+            if config['verbose'] and 'collection' not in config:
                 print(f"No path specified. Looking for dataset in {config['collection_name']!r}.")
             md = MDX().extract_dataset(None, config, output_path=config['output_path'])
             pprint(md)
