@@ -15,8 +15,11 @@ import granule_metadata_extractor.src as src
 logger = logging.getLogger('mdx')
 tempdir = TemporaryDirectory()
 
-with open('mdx.toml', 'r', encoding='utf-8') as fp:
-    mdx_defaults = tomlkit.load(fp)
+try:
+    with open('mdx.toml', 'r', encoding='utf-8') as fp:
+        mdx_defaults = tomlkit.load(fp)
+except FileNotFoundError:
+    mdx_defaults = {}
 
 class MDX:
     """MDX core functionality."""
@@ -66,7 +69,7 @@ class MDX:
         # Short-circuit on a bad local path
         if not file_path.startswith("s3:") and not os.path.isfile(file_path):
             logger.error(f"Path {file_path} does not exist.")
-            return
+            return []
 
         processing_switcher = {
             "netcdf": self.extract_netcdf_metadata,
@@ -674,6 +677,9 @@ class MDX:
             prefix = f"{collection_name}/"
 
         if bucket == '__local' and dataset_path is not None:
+            if not os.path.isdir(dataset_path['path']):
+                logger.error(f"Path {dataset_path['path']!r} does not exist.")
+                return []
             logger.info(f"Local path: {dataset_path['path']}")
             file_generator = self.walk_local(dataset_path['path'])
         else:
