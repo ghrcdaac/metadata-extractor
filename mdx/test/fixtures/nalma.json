@@ -1,0 +1,57 @@
+  {
+    "cmrProvider": "GHRC_DAAC",
+    "metricsProvider": "GHRC_DAAC",
+    "name": "nalma",
+    "version": "1",
+    "process": "metadataextractor",
+    "url_path": "nalma__1",
+    "duplicateHandling": "skip",
+    "granuleId": "^(NALMA|LMA_NA|LYLOUT|nalma_lylout)_.*\\.(dat.gz)$",
+    "granuleIdExtraction": "(((NALMA|LMA_NA|LYLOUT|nalma_lylout)_).*dat.gz)",
+    "reportToEms": true,
+    "sampleFileName": "NALMA_201015_035000_0600.dat.gz",
+    "files": [
+      {
+        "bucket": "ghrcw-public",
+        "regex": "^(NALMA|LMA_NA|LYLOUT|nalma_lylout)_(.*).*\\.cmr\\.(xml|json)$",
+        "reportToEms": true,
+        "sampleFileName": "NALMA_201015_035000_0600.dat.gz.cmr.xml"
+      },
+      {
+        "bucket": "ghrcw-protected",
+        "regex": "^(NALMA|LMA_NA|LYLOUT|nalma_lylout)_(.*).*(dat.gz)$",
+        "reportToEms": true,
+        "sampleFileName": "NALMA_201015_035000_0600.dat.gz"
+      }
+    ],
+    "createdAt": 1626363117207,
+    "updatedAt": 1783441225357,
+    "meta": {
+      "discover_tf": {
+        "batch_delay": 120,
+        "batch_limit": 500,
+        "cumulus_filter": true,
+        "depth": 0,
+        "dir_reg_ex": "",
+        "force_replace": false,
+        "granule_id_extraction": ""
+      },
+      "dynamic_change_config": {
+        "days": 0,
+        "hours": 0,
+        "minutes": 0,
+        "months": 0,
+        "seconds": 0,
+        "years": 0
+      },
+      "hyrax_processing": "false",
+      "provider_path": "lma/nalma/fullrate/%YYYY/",
+      "collection_type": "ongoing",
+      "metadata_extractor": [
+        {
+          "module": "ascii",
+          "regex": "^(NALMA|LMA_NA|LYLOUT|nalma_lylout)_(.*).*(dat.gz)$"
+        }
+      ]
+    }
+  }
