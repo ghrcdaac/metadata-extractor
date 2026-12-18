@@ -24,19 +24,19 @@ def test_extract_local_dataset():
     rv = main(['--dataset', '-n', 'wb57panthertc4', 'test/fixtures/wb57panthertc4/'])
     assert rv == 0
 
-
+@pytest.mark.s3
 def test_extract_s3_dataset():
     rv = main(['--dataset', '-n', 'wb57panthertc4',
                's3://sharedsbx-private/mdx_test/wb57panthertc4/'])
     assert rv == 0
 
-
+@pytest.mark.s3
 def test_extract_dataset_by_name_and_bucket():
     rv = main(['--dataset', '-n', 'wb57panthertc4',
                '-b', 'ghrcw-private'])
     assert rv == 0
 
-
+@pytest.mark.s3
 def test_extract_dataset_by_collection_definition():
     rv = main(['--dataset', '-c', 'test/fixtures/wb57panthertc4.json',
                '-b', 'sharedsbx-private'])
@@ -65,7 +65,7 @@ def test_extract_empty_dataset():
     rv = main(['--dataset', tempdir.name])
     assert rv != 0
 
-
+@pytest.mark.s3
 def test_extract_nonexistent_dataset():
     rv = main(['--dataset', '-n', 'nodata',
                's3://sharedsbx-private/mdx_test/nodata/'])
