@@ -170,13 +170,13 @@ class MDXCumulus(Process):
         excluded = collection_name in self.exclude_fetch() or has_lookup
         if excluded:
             self.output.append(self.input[0])
-            output = {key: self.to_local_path(self.path, self.input[0])}
+            output_paths = self.to_local_path(self.path, self.input[0])
         else:
-            output = self.fetch_all()
+            output_paths = self.fetch(key)
         # Assert we have inputs to process
-        assert output[key], "fetched files list should not be empty"
+        assert output_paths, "fetched files list should not be empty"
         files_sizes = {}
-        for output_file_path in output.get(key):
+        for output_file_path in output_paths:
             data = self.mdx.extract_metadata(file_path=output_file_path, config=self.mdx_config(), output_folder=self.path)
             generated_files = self.get_output_files(output_file_path, excluded)
             if data.get('UpdatedGranuleUR', False):
