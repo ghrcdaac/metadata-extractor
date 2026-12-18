@@ -15,7 +15,7 @@ granule_name = "lpvex_SHP_Aranda_ODM_u100915_00.txt"
                      's3://foo/lpvex_SHP_Aranda_ODM_u100915_00.txt.cmr.json'])
 @patch('os.remove', return_value=granule_name)
 @patch('os.path.getsize', return_value=2225)
-def test_task(mock_fetch, mock_upload,mock_remove, mock_size):
+def test_task(mock_size, mock_remove, mock_upload, mock_fetch):
     payload = path.join(path.dirname(__file__), 'gpmodmlpvex.json')
     with open(payload) as f:
         event = json.loads(f.read())
