@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, UTC
 import json
 import re
 import os
+from pathlib import Path
 
 
 class GenerateUmmGJson:
@@ -91,14 +92,15 @@ class GenerateUmmGJson:
                 }
             }
         }
-        umm_json['RelatedUrls'] = [
-            {
-                "URL": self.data['OnlineAccessURL'],
-                "Type": "GET DATA",
-                "Description": "Files may be downloaded directly to your workstation from this "
-                               "link"
-            }
-        ]
+        if 'OnlineAccessURL' in self.data:
+            umm_json['RelatedUrls'] = [
+                {
+                    "URL": self.data['OnlineAccessURL'],
+                    "Type": "GET DATA",
+                    "Description": "Files may be downloaded directly to your workstation from this "
+                                   "link"
+                }
+            ]
         umm_json['MetadataSpecification'] = {
             "URL": "https://cdn.earthdata.nasa.gov/umm/granule/v1.6.2",
             "Name": "UMM-G",
@@ -120,10 +122,11 @@ class GenerateUmmGJson:
 
     def generate_umm_json_file(self, output_folder='/tmp/'):
         """
-        Genrate a local UMM-G json file at the provided location
+        Generate a local UMM-G json file at the provided location
         :param output_folder: the folder where the json file will reside
-        :return:
         """
         xml_data, filename = self.generate_umm_json_data()
-        with open(f"{os.path.join(output_folder.rstrip('/'), filename)}.cmr.json", 'w+') as f:
+        if isinstance(output_folder, str):
+            output_folder = Path(output_folder)
+        with open(output_folder / f"{filename}.cmr.json", 'w+') as f:
             json.dump(xml_data, f, indent=4)

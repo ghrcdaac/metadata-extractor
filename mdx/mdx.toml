@@ -1,0 +1,6 @@
+# Metadata Extractor (MDX)
+[cli]
+assume_default_bucket = false
+
+[s3]
+bucket = 'ghrcw-private'

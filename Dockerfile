@@ -25,4 +25,4 @@ RUN dnf upgrade --refresh -y && \
 COPY --from=builder ${LAMBDA_TASK_ROOT} ${LAMBDA_TASK_ROOT}
 ADD mdx ${LAMBDA_TASK_ROOT}
 
-CMD [ "main.handler" ]
+CMD [ "mdx_cumulus.handler" ]

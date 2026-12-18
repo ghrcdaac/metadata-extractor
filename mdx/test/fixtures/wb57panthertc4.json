@@ -1,0 +1,48 @@
+  {
+    "cmrProvider": "GHRC_DAAC",
+    "metricsProvider": "GHRC_DAAC",
+    "name": "wb57panthertc4",
+    "version": "1",
+    "process": "metadataextractor",
+    "url_path": "wb57panthertc4__1",
+    "duplicateHandling": "replace",
+    "granuleId": "^.*$",
+    "granuleIdExtraction": "(.*)",
+    "reportToEms": true,
+    "sampleFileName": "TC4_WB57_PANTHER_20070803_ECD.txt",
+    "files": [
+      {
+        "bucket": "ghrcw-public",
+        "regex": "^TC4_WB57_PANTHER_(.*)\\.txt\\.cmr\\.(xml|json)$",
+        "reportToEms": true,
+        "sampleFileName": "TC4_WB57_PANTHER_20070803_ECD.txt.cmr.json"
+      },
+      {
+        "bucket": "ghrcw-protected",
+        "regex": "^TC4_WB57_PANTHER_(.*)\\.txt$",
+        "reportToEms": true,
+        "sampleFileName": "TC4_WB57_PANTHER_20070803_ECD.txt"
+      }
+    ],
+    "meta": {
+      "discover_tf": {
+        "batch_delay": 0,
+        "batch_limit": 500,
+        "cumulus_filter": true,
+        "depth": 0,
+        "dir_reg_ex": "",
+        "force_replace": false,
+        "granule_id_extraction": ""
+      },
+      "hyrax_processing": "false",
+      "provider_path": "mdx_test/wb57panthertc4/",
+      "large_dataset": "false",
+      "collection_type": "ongoing",
+      "metadata_extractor": [
+        {
+          "module": "lookup",
+          "regex": "^TC4_WB57_PANTHER_(.*)\\.txt$"
+        }
+      ]
+    }
+  }
