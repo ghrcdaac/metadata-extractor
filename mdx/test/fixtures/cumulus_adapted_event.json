@@ -1,0 +1,136 @@
+{
+    "input": {
+        "granules": [
+            {
+                "granuleId": "TC4_DC8_SSFR_20070630.txt",
+                "dataType": "dc8ssfrtc4",
+                "version": "1",
+                "provider": "private_bucket",
+                "files": [
+                    {
+                        "size": 984149,
+                        "bucket": "test-internal",
+                        "key": "file-staging/test/dc8ssfrtc4___1/0/TC4_DC8_SSFR_20070630.txt",
+                        "source": "dc8ssfrtc4/TC4_DC8_SSFR_20070630.txt",
+                        "fileName": "TC4_DC8_SSFR_20070630.txt",
+                        "type": ""
+                    }
+                ],
+                "sync_granule_duration": 628,
+                "createdAt": 1796681979005
+            }
+        ],
+        "granuleDuplicates": {},
+        "process": "metadataextractor"
+    },
+    "config": {
+        "bucket": "test-internal",
+        "buckets": {
+            "dashboard": {
+                "name": "test-dashboard",
+                "type": "public"
+            },
+            "internal": {
+                "name": "test-internal",
+                "type": "internal"
+            },
+            "orca_default": {
+                "name": "test-orca-archive",
+                "type": "orca"
+            },
+            "private": {
+                "name": "test-private",
+                "type": "private"
+            },
+            "protected": {
+                "name": "test-protected",
+                "type": "protected"
+            },
+            "public": {
+                "name": "test-public",
+                "type": "public"
+            },
+            "sharedprivate": {
+                "name": "test-private",
+                "type": "sharedprivate"
+            }
+        },
+        "distribution_endpoint": "https://example.org/distribution/",
+        "files_config": [
+            {
+                "regex": "^TC4_DC8_SSFR_(.*)\\.txt\\.cmr\\.(xml|json)$",
+                "bucket": "public",
+                "reportToEms": true,
+                "sampleFileName": "TC4_DC8_SSFR_20070628.txt.cmr.json"
+            },
+            {
+                "regex": "^TC4_DC8_SSFR_(.*)\\.txt$",
+                "bucket": "protected",
+                "reportToEms": true,
+                "sampleFileName": "TC4_DC8_SSFR_20070628.txt"
+            }
+        ],
+        "fileStagingDir": "mdx_staging/",
+        "granuleIdExtraction": "(.*)",
+        "collection": {
+            "createdAt": 1796077049424,
+            "updatedAt": 1796077049424,
+            "name": "dc8ssfrtc4",
+            "version": "1",
+            "process": "metadataextractor",
+            "url_path": "dc8ssfrtc4__1",
+            "duplicateHandling": "replace",
+            "granuleId": "^.*$",
+            "granuleIdExtraction": "(.*)",
+            "files": [
+                {
+                    "regex": "^TC4_DC8_SSFR_(.*)\\.txt\\.cmr\\.(xml|json)$",
+                    "bucket": "public",
+                    "reportToEms": true,
+                    "sampleFileName": "TC4_DC8_SSFR_20070628.txt.cmr.json"
+                },
+                {
+                    "regex": "^TC4_DC8_SSFR_(.*)\\.txt$",
+                    "bucket": "protected",
+                    "reportToEms": true,
+                    "sampleFileName": "TC4_DC8_SSFR_20070628.txt"
+                }
+            ],
+            "reportToEms": true,
+            "sampleFileName": "TC4_DC8_SSFR_20070628.txt",
+            "meta": {
+                "discover_tf": {
+                    "depth": 0,
+                    "dir_reg_ex": "",
+                    "batch_delay": 0,
+                    "batch_limit": 500,
+                    "force_replace": false,
+                    "cumulus_filter": true,
+                    "granule_id_extraction": ""
+                },
+                "large_dataset": "false",
+                "provider_path": "dc8ssfrtc4/",
+                "collection_type": "ongoing",
+                "hyrax_processing": "false",
+                "metadata_extractor": [
+                    {
+                        "regex": "^TC4_DC8_SSFR_(.*)\\.txt$",
+                        "module": "lookup"
+                    }
+                ]
+            }
+        }
+    },
+    "messageConfig": {
+        "outputs": [
+            {
+                "source": "{$}",
+                "destination": "{$.payload}"
+            }
+        ]
+    },
+    "cumulus_config": {
+        "state_machine": "arn:aws:states:us-west-2:123456789012:stateMachine:test-IngestGranule",
+        "execution_name": "dc8ssfrtc4-0f11592f-3ecc-4e41-a0f6-57209d69c24d"
+    }
+}
