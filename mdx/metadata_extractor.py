@@ -2,12 +2,14 @@
 
 import os
 import re
+from pathlib import Path
+import shutil
+import logging
 import boto3
 from botocore.exceptions import ClientError
 from tempfile import TemporaryDirectory
 import tomlkit
 from collections.abc import Iterator
-import logging
 from typing import Any
 import granule_metadata_extractor.processing as processing
 import granule_metadata_extractor.src as src
@@ -37,7 +39,7 @@ class MDX:
         umm_json = src.GenerateUmmGJson(data)
         umm_json.generate_umm_json_file(output_folder=output_folder)
 
-    def extract_metadata(self, file_path: str, config: dict[str, Any], output_folder: str):
+    def extract_metadata(self, file_path: str, config: dict[str, Any], output_folder: str) -> dict[str, Any]:
         """
         High-level extract metadata from file
         :param file_path: Path to file
@@ -49,7 +51,11 @@ class MDX:
         version = config['collection_version']
         metadata_extractor_vars = config['metadata_extractor_vars']
         if 'access_url_base' in config:
-            access_url = os.path.join(config['access_url_base'], file_path)
+            access_url = (
+                    config['access_url_base'].rstrip('/')
+                    + '/'
+                    + os.path.basename(file_path)
+            )
         else:
             access_url = None
 
@@ -67,9 +73,9 @@ class MDX:
         logger.info(f"extract_metadata: {file_path}")
 
         # Short-circuit on a bad local path
-        if not file_path.startswith("s3:") and not os.path.isfile(file_path):
+        if not lookup_only and not file_path.startswith("s3:") and not os.path.isfile(file_path):
             logger.error(f"Path {file_path} does not exist.")
-            return []
+            return {}
 
         processing_switcher = {
             "netcdf": self.extract_netcdf_metadata,
@@ -93,11 +99,11 @@ class MDX:
             granule_new_name: str = data.get('UpdatedGranuleUR', "")
             if granule_new_name and access_url is not None:
                 access_url = access_url.replace(os.path.basename(access_url), os.path.basename(granule_new_name))
-            if access_url:
-                data['OnlineAccessURL'] = access_url
             if not data:
                 # No data returned; try the next rule (if any)
                 continue
+            if access_url:
+                data['OnlineAccessURL'] = access_url
             if 'cmr_output' not in config or config['cmr_output']:
                 # A legacy caller will default to CMR output
                 logger.info("Writing CMR JSON output.")
@@ -562,7 +568,7 @@ class MDX:
         return {}
 
     @staticmethod
-    def walk_s3(*, bucket: str, prefix: str = ''):
+    def walk_s3(*, bucket: str, prefix: str = '') -> Iterator[str]:
         """Yield S3 URIs for all objects beneath a given prefix."""
 
         s3 = boto3.client('s3')
@@ -583,8 +589,10 @@ class MDX:
                     yield f's3://{bucket}/{key}'
         except s3.exceptions.NoSuchBucket:
             logger.error(f"Bucket {bucket} does not exist")
+            raise
         except ClientError as e:
             logger.error(f"S3 Client Error: {e}")
+            raise
 
     @staticmethod
     def walk_local(path: str) -> Iterator[str]:
@@ -595,13 +603,13 @@ class MDX:
                 yield os.path.join(root, filename)
 
     @staticmethod
-    def parse_path(path: str) -> dict:
+    def parse_path(path: str) -> dict[str, Any]:
         """Identify and parse a local filesystem path or S3 URI."""
 
         if path.startswith('s3://'):
             bucket, _, prefix = path[5:].partition('/')
 
-            if not bucket or not prefix:
+            if not bucket:
                 raise ValueError(f"Invalid S3 path: {path!r}")
 
             if '/' in prefix:
@@ -630,19 +638,44 @@ class MDX:
     @classmethod
     def download_s3_file_to_temp(cls, path: str):
         """Download a file from S3 to a temporary location."""
-        s3 = boto3.client('s3')
         granule = cls.parse_path(path)
-        granule_path = f"{tempdir.name}/{granule['filename']}"
+
+        if granule['path_type'] != 's3_path':
+            raise ValueError(f"Not an S3 path: {path!r}")
+        if not granule['filename']:
+            raise ValueError(f"S3 path does not identify a file: {path!r}")
+        bucket = granule['bucket']
+        key = granule['s3_path']
+        granule_path = os.path.join(
+            tempdir.name,
+            bucket,
+            key
+        )
+
+        # Ensure the destination remains within the temporary directory.
+        temp_root = os.path.realpath(tempdir.name)
+        granule_path = os.path.realpath(granule_path)
+
+        if os.path.commonpath([temp_root, granule_path]) != temp_root:
+            raise ValueError(f"Unsafe S3 key: {key!r}")
+
+        os.makedirs(
+            os.path.dirname(granule_path),
+            exist_ok=True
+        )
+
+        s3 = boto3.client('s3')
+        logger.debug(f"s3.download_file: Bucket={bucket}, Key={key}")
+
         try:
-            logger.debug(f"s3.download_file: Bucket={granule['bucket']}, Key={granule['s3_path']}")
             s3.download_file(
-                Bucket=granule['bucket'],
-                Key=granule['s3_path'],
+                Bucket=bucket,
+                Key=key,
                 Filename=granule_path
             )
         except ClientError as e:
             logger.error(f"S3 Client Error: {e}")
-            return path
+            raise
         return granule_path
 
     def extract_dataset(self, dataset_path: dict[str, Any]|None, config: dict[str, Any],
@@ -660,6 +693,8 @@ class MDX:
 
         if dataset_path and dataset_path['path_type'] == 'local_path':
             bucket = '__local'
+        elif dataset_path and dataset_path['path_type'] == 's3_path' and 'bucket' in dataset_path:
+            bucket = dataset_path['bucket']
         elif 'bucket' in config:
             bucket = config['bucket']
         elif dataset_path and 'bucket' in dataset_path:
@@ -669,7 +704,7 @@ class MDX:
         if not bucket:
             raise ValueError(f"Could not determine bucket for dataset {collection_name!r}")
 
-        if dataset_path and 'prefix' in dataset_path and dataset_path['prefix']:
+        if dataset_path and dataset_path['path_type'] == 's3_path':
             prefix = dataset_path['prefix']
         elif 'provider_path' in config:
             prefix = config['provider_path']
@@ -703,8 +738,16 @@ class MDX:
                     continue
             try:
                 md = self.extract_metadata(file_path, config, output_path)
-                results.append(md)
+                if md:
+                    results.append(md)
             except ValueError as e:
                 logger.error(f"extract_dataset: Failed to extract metadata for {file_path!r}: {e}")
+
+            # Cleanup the temp dir between granules
+            for entry in Path(tempdir.name).iterdir():
+                if entry.is_dir() and not entry.is_symlink():
+                    shutil.rmtree(entry)
+                else:
+                    entry.unlink()
 
         return results
