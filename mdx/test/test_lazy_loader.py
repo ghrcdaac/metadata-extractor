@@ -1,8 +1,6 @@
 """Test lazy loader."""
 import unittest
 from lazy_loader import *
-from src import MetadataExtractor
-from utils.mdx import MDX
 
 LOOKUP_TEST_MODULE = 'crsaloft'
 #PROCESSING_MODULE = 'gpmarsifld'
